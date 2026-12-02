@@ -61,7 +61,7 @@ Highlight any text in an Amplenote note and open the selection action menu to ch
 From the repository root:
 
 ```powershell
-# Run Jest unit tests (5 suites, 58 tests)
+# Run Jest unit tests (5 suites, 69 tests)
 $env:NODE_OPTIONS="--experimental-vm-modules"; npx jest "anp-05-extract-to-note/test" --verbose
 
 # Build Amplenote-compatible IIFE bundle

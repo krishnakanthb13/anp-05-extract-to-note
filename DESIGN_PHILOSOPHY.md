@@ -17,8 +17,8 @@ Amplenote's `app.insertNoteContent` only inserts at the top or bottom of a note,
 1. Lists heading sections via `app.getNoteSections` for the two-step picker.
 2. Reads the full note via `app.getNoteContent` and splices the extracted block directly beneath the matched heading line, leaving every subsequent line untouched.
 
-### 3. Destination-First Safety (with Same-Note Awareness)
-For cross-note extractions, writing to the destination always runs before replacing the source selection—so if writing fails, no source content is lost. When extracting under a header within the **same** note, replacing the active selection runs first so rewriting the note via `replaceNoteContent` does not invalidate the editor selection range.
+### 3. Destination-First Safety (with Same-Note & Selection-Fallback Awareness)
+For cross-note extractions, writing to the destination always runs before replacing the source selection—so if writing fails, no source content is lost. If `app.context.replaceSelection` returns `false` or loses selection context (for example, on multi-item bullet-list selections or after prompts), `applySourceReplacement` falls back to updating the unique selected block in the source note via `replaceNoteContent` (preserving nested list indentation when applicable), and finally falls back to returning `replacementText` to Amplenote's `replaceText` host if the selection cannot be matched uniquely. When extracting under a header within the **same** note, replacing the active selection runs first so rewriting the note via `replaceNoteContent` does not invalidate the editor selection range.
 
 ### 4. Pure Core, Isolated `app.*` Boundary
 All Markdown, timestamp formatting, and heading-splicing logic (`lib/formatting.js`) is deterministic, pure, and free of `app.*` dependencies, while all Amplenote API interactions live exclusively in [lib/amplenoteApi.js](lib/amplenoteApi.js).
