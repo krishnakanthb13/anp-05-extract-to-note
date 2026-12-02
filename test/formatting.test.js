@@ -9,7 +9,13 @@ import {
     buildHeaderSelectOptions,
     insertContentUnderHeader,
     replaceUniqueSelectionInMarkdown,
+    buildCodeFenceMask,
+    detectLineEnding,
+    extractProvenanceLine,
+    containsProvenanceLine,
+    prependExtractedContent,
 } from "../lib/formatting.js";
+import { DATE_FORMAT_LOCALE, DATE_FORMAT_OPTIONS } from "../lib/constants.js";
 
 describe("buildNoteLink — Happy Path", () => {
     it("builds an Amplenote markdown link from a note handle", () => {
@@ -54,13 +60,16 @@ describe("formatExtractionDate — Happy Path & Regression", () => {
         expect(formatted).not.toMatch(/GMT|UTC/);
     });
 
-    it("strips comma-prefixed trailing 3-letter timezone abbreviation if present", () => {
-        const date = new Date("2026-12-02T12:30:45.000Z");
-        const spy = jest
-            .spyOn(date, "toLocaleString")
-            .mockReturnValue("Wed, Dec 2, 2026, 12:30:45, UTC");
+    it("does not request a timezone name so no offset suffix is emitted", () => {
+        expect(DATE_FORMAT_OPTIONS.timeZoneName).toBeUndefined();
+    });
 
-        expect(formatExtractionDate(date)).toBe("Wed, Dec 2, 2026, 12:30:45");
+    it("passes the locale and options through to toLocaleString verbatim", () => {
+        const date = new Date("2026-12-02T12:30:45.000Z");
+        const spy = jest.spyOn(date, "toLocaleString").mockReturnValue("stubbed");
+
+        expect(formatExtractionDate(date)).toBe("stubbed");
+        expect(spy).toHaveBeenCalledWith(DATE_FORMAT_LOCALE, DATE_FORMAT_OPTIONS);
         spy.mockRestore();
     });
 });
@@ -382,5 +391,134 @@ describe("getNoteDisplayName", () => {
         expect(getNoteDisplayName("")).toBe("Untitled Note");
         expect(getNoteDisplayName("   ")).toBe("Untitled Note");
         expect(getNoteDisplayName(null)).toBe("Untitled Note");
+    });
+});
+
+describe("buildNoteLink — Markdown escaping (EDGE-02)", () => {
+    it("escapes brackets in note titles so provenance links are not broken", () => {
+        expect(buildNoteLink({ name: "Roadmap [Q3]", uuid: "u1" })).toBe(
+            "[Roadmap \\[Q3\\]](https://www.amplenote.com/notes/u1)"
+        );
+    });
+
+    it("flattens newlines in note titles to spaces", () => {
+        expect(buildNoteLink({ name: "Line\nBreak", uuid: "u2" })).toBe(
+            "[Line Break](https://www.amplenote.com/notes/u2)"
+        );
+    });
+});
+
+describe("prependExtractedContent (AN-01)", () => {
+    it("places the block at the top and preserves the existing content", () => {
+        const updated = prependExtractedContent("# Note\nBody", "---\nBlock\n---");
+        expect(updated).toBe("---\nBlock\n---\n\n# Note\nBody");
+    });
+
+    it("respects the note's line endings", () => {
+        expect(prependExtractedContent("# A\r\nBody", "Block")).toBe("Block\r\n\r\n# A\r\nBody");
+    });
+
+    it("returns the note unchanged for an empty block and throws on invalid input", () => {
+        expect(prependExtractedContent("# A\nBody", "   ")).toBe("# A\nBody");
+        expect(() => prependExtractedContent(null, "Block")).toThrow(
+            "note content must be a string"
+        );
+        expect(() => prependExtractedContent("# A", null)).toThrow("block must be a string");
+    });
+});
+
+describe("detectLineEnding (EDGE-04)", () => {
+    it("detects CRLF, lone CR, and LF line endings", () => {
+        expect(detectLineEnding("a\r\nb")).toBe("\r\n");
+        expect(detectLineEnding("a\rb")).toBe("\r");
+        expect(detectLineEnding("a\nb")).toBe("\n");
+    });
+});
+
+describe("buildCodeFenceMask (EDGE-06)", () => {
+    it("marks fenced lines and tolerates mismatched fence characters", () => {
+        const lines = ["# H", "```js", "code", "```", "~~~", "still code", "~~~", "text"];
+        const mask = buildCodeFenceMask(lines);
+        expect(mask).toEqual([false, true, true, true, true, true, true, false]);
+    });
+});
+
+describe("insertContentUnderHeader — Setext and indented headings (EDGE-01)", () => {
+    it("targets a setext h1 rendered with an === underline", () => {
+        const markdown = "Intro\n\nSetext Title\n============\nBody";
+        const updated = insertContentUnderHeader(
+            markdown,
+            { text: "Setext Title", level: 1 },
+            0,
+            "Inserted"
+        );
+        expect(updated).toBe("Intro\n\nSetext Title\n============\n\nInserted\n\nBody");
+    });
+
+    it("matches an indented ATX heading", () => {
+        const markdown = "   ## Indented\nExisting";
+        const updated = insertContentUnderHeader(
+            markdown,
+            { text: "Indented", level: 2 },
+            0,
+            "Inserted"
+        );
+        expect(updated).toBe("   ## Indented\n\nInserted\n\nExisting");
+    });
+
+    it("does not treat a standalone horizontal rule (---) as a setext heading", () => {
+        const markdown = "# H\nBody\n---\nAfter rule";
+        expect(() =>
+            insertContentUnderHeader(markdown, { text: "Body", level: undefined }, 0, "x")
+        ).toThrow('Could not locate header "Body"');
+    });
+});
+
+describe("replaceUniqueSelectionInMarkdown — Fence awareness (EDGE-06)", () => {
+    it("does not replace text that only appears inside a fenced code block", () => {
+        const markdown = "```\n- Bullet\n```\n\n- Bullet";
+        const result = replaceUniqueSelectionInMarkdown(markdown, "- Bullet", "TO: [D](u)");
+        expect(result.replaced).toBe(true);
+        expect(result.updatedMarkdown).toBe("```\n- Bullet\n```\n\nTO: [D](u)");
+    });
+});
+
+describe("replaceUniqueSelectionInMarkdown — Lone CR (EDGE-04)", () => {
+    it("handles lone-CR line endings", () => {
+        const markdown = "A\r- One\r- Two\rB";
+        const result = replaceUniqueSelectionInMarkdown(markdown, "- One\n- Two", "TO: [D](u)");
+        expect(result.replaced).toBe(true);
+        expect(result.updatedMarkdown).toBe("A\rTO: [D](u)\rB");
+    });
+});
+
+describe("Provenance helpers (IMP-04)", () => {
+    it("extracts the attribution line and detects duplicates", () => {
+        const block = "---\n> Below Data was Extracted here From: [S](u) on - *Wed*.\n\ntext\n---";
+        const line = extractProvenanceLine(block);
+        expect(line).toBe("> Below Data was Extracted here From: [S](u) on - *Wed*.");
+
+        expect(containsProvenanceLine("prefix\n" + line + "\nsuffix", line)).toBe(true);
+        expect(containsProvenanceLine("nothing here", line)).toBe(false);
+        expect(extractProvenanceLine(null)).toBe("");
+        expect(containsProvenanceLine(null, line)).toBe(false);
+        expect(containsProvenanceLine("x", "")).toBe(false);
+    });
+
+    it("detects duplicates even when the timestamp differs", () => {
+        const older =
+            "> Below Data was Extracted here From: [S](u) on - *Wed, Dec 2, 2026, 12:00:00*.";
+        const newer =
+            "> Below Data was Extracted here From: [S](u) on - *Thu, Dec 3, 2026, 09:15:00*.";
+        expect(containsProvenanceLine(older, newer)).toBe(true);
+    });
+
+    it("requires the body text to match so a different selection is not flagged", () => {
+        const line = "> Below Data was Extracted here From: [S](u) on - *Wed*.";
+        const markdown = line + "\n\nFirst selection body";
+
+        expect(containsProvenanceLine(markdown, line, "First selection body")).toBe(true);
+        // Same source link, different body → not a duplicate.
+        expect(containsProvenanceLine(markdown, line, "Second selection body")).toBe(false);
     });
 });

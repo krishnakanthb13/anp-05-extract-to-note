@@ -58,7 +58,8 @@ describe("extract-to-note Entry — Happy Path", () => {
         expect(result).toBeNull();
         expect(app.replaceNoteContent).toHaveBeenCalledWith(
             { uuid: "archive-2" },
-            expect.stringMatching(/## Highlights[\s\S]*Sample selection[\s\S]*Existing highlight/)
+            expect.stringMatching(/## Highlights[\s\S]*Sample selection[\s\S]*Existing highlight/),
+            { includeCompletedTasks: true, includeHiddenTasks: true }
         );
         expect(app.context.replaceSelection).toHaveBeenCalledWith(
             expect.stringContaining(
@@ -89,7 +90,7 @@ describe("extract-to-note Entry — Error Handling", () => {
         const result = await plugin.replaceText.Note(app, "Sample selection");
 
         expect(result).toBeNull();
-        expect(app.alert).toHaveBeenCalledWith("Failed to extract selection: Network timeout");
+        expect(app.alert).toHaveBeenCalledWith("Failed to extract selection. Please try again.");
         consoleErrorSpy.mockRestore();
     });
 });
