@@ -4,20 +4,20 @@ Date: 2026-12-02
 Summary
 -------
 Total test suites   : 5 passed (5 total)
-Total tests         : 58
-Passed              : 58
+Total tests         : 69
+Passed              : 69
 Failed              : 0
 Skipped             : 0
 Confidence Score    : 10/10
 Regression Coverage : Yes
-Execution Time      : 3.278 s
+Execution Time      : 3.161 s
 
 Suite Breakdown
 ---------------
 1. test/constants.test.js       : 4 passed (Happy Path)
-2. test/formatting.test.js      : 21 passed (Happy Path, Edge Cases, Error Handling, Regression)
+2. test/formatting.test.js      : 26 passed (Happy Path, Edge Cases, Error Handling, Regression)
 3. test/amplenoteApi.test.js    : 17 passed (Happy Path, Edge Cases, Error Handling)
-4. test/extractToNote.test.js   : 11 passed (Happy Path, Edge Cases, Error Handling, Regression)
+4. test/extractToNote.test.js   : 17 passed (Happy Path, Edge Cases, Error Handling, Regression)
 5. test/extract-to-note.test.js : 5 passed (Happy Path, Edge Cases, Error Handling)
 
 Notes

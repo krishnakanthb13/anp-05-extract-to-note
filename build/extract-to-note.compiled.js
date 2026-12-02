@@ -39,142 +39,15 @@ var HEADER_DESTINATION_PROMPT_OPTIONS = {
 };
 var HEADER_SELECT_INPUT_LABEL = "Select the header to insert under";
 
-// anp-05-extract-to-note/lib/amplenoteApi.js
-function normalizePromptValue(result) {
-  if (result === null || result === void 0) {
-    return null;
-  }
-  return Array.isArray(result) ? result[0] ?? null : result;
-}
-function validateNoteUuid(noteUuid, actionName) {
-  if (!noteUuid || typeof noteUuid !== "string") {
-    throw new Error(`Cannot ${actionName}: missing or invalid note UUID.`);
-  }
-}
-function getSelectionText(app, fallbackText = "") {
-  const selectionContent = app?.context?.selectionContent;
-  if (selectionContent !== null && selectionContent !== void 0) {
-    const formatted = selectionContent.toLocaleString();
-    if (formatted) {
-      return formatted;
-    }
-  }
-  return typeof fallbackText === "string" ? fallbackText : "";
-}
-async function findCurrentNote(app) {
-  const noteUuid = app?.context?.noteUUID;
-  if (!noteUuid || typeof noteUuid !== "string") {
-    throw new Error("Cannot find current note: missing or invalid noteUUID.");
-  }
-  try {
-    return await app.findNote({ uuid: noteUuid });
-  } catch (error) {
-    console.error("Failed to find current note:", error);
-    throw error;
-  }
-}
-async function promptDestinationNote(app, title = DESTINATION_PROMPT_TITLE, options = DESTINATION_PROMPT_OPTIONS) {
-  try {
-    const result = await app.prompt(title, options);
-    return normalizePromptValue(result);
-  } catch (error) {
-    console.error("Failed to prompt for destination note:", error);
-    throw error;
-  }
-}
-async function promptHeaderSelection(app, noteName, headerOptions) {
-  if (!Array.isArray(headerOptions) || headerOptions.length === 0) {
-    throw new Error("Cannot prompt for header selection: no header options provided.");
-  }
-  const displayName = typeof noteName === "string" && noteName.trim() ? noteName : UNTITLED_NOTE_NAME;
-  try {
-    const result = await app.prompt(`Select a header in "${displayName}"`, {
-      inputs: [
-        {
-          label: HEADER_SELECT_INPUT_LABEL,
-          type: "select",
-          options: headerOptions
-        }
-      ]
-    });
-    return normalizePromptValue(result);
-  } catch (error) {
-    console.error("Failed to prompt for destination header:", error);
-    throw error;
-  }
-}
-async function getNoteSections(app, noteUuid) {
-  validateNoteUuid(noteUuid, "get note sections");
-  try {
-    const sections = await app.getNoteSections({ uuid: noteUuid });
-    return Array.isArray(sections) ? sections : [];
-  } catch (error) {
-    console.error(`Failed to get sections for note ${noteUuid}:`, error);
-    throw error;
-  }
-}
-async function getNoteContent(app, noteUuid) {
-  validateNoteUuid(noteUuid, "get note content");
-  try {
-    return await app.getNoteContent({ uuid: noteUuid });
-  } catch (error) {
-    console.error(`Failed to get content for note ${noteUuid}:`, error);
-    throw error;
-  }
-}
-async function insertNoteContent(app, noteUuid, content) {
-  if (!noteUuid || typeof noteUuid !== "string") {
-    throw new Error("Cannot insert note content: missing or invalid destination note UUID.");
-  }
-  if (typeof content !== "string") {
-    throw new Error("Cannot insert note content: content must be a string.");
-  }
-  try {
-    return await app.insertNoteContent({ uuid: noteUuid }, content);
-  } catch (error) {
-    console.error(`Failed to insert content into note ${noteUuid}:`, error);
-    throw error;
-  }
-}
-async function replaceNoteContent(app, noteUuid, content, options) {
-  validateNoteUuid(noteUuid, "replace note content");
-  if (typeof content !== "string") {
-    throw new Error("Cannot replace note content: content must be a string.");
-  }
-  try {
-    return options ? await app.replaceNoteContent({ uuid: noteUuid }, content, options) : await app.replaceNoteContent({ uuid: noteUuid }, content);
-  } catch (error) {
-    console.error(`Failed to replace content for note ${noteUuid}:`, error);
-    throw error;
-  }
-}
-async function replaceSelection(app, content) {
-  if (typeof content !== "string") {
-    throw new Error("Cannot replace selection: content must be a string.");
-  }
-  try {
-    return await app.context.replaceSelection(content);
-  } catch (error) {
-    console.error("Failed to replace selection:", error);
-    throw error;
-  }
-}
-async function alertUser(app, message) {
-  try {
-    if (typeof app?.alert === "function") {
-      await app.alert(message);
-    }
-  } catch (error) {
-    console.error("Failed to display alert:", error);
-  }
-}
-
 // anp-05-extract-to-note/lib/formatting.js
+function getNoteDisplayName(name) {
+  return typeof name === "string" && name.trim() ? name : UNTITLED_NOTE_NAME;
+}
 function buildNoteLink(note) {
   if (!note?.uuid || typeof note.uuid !== "string") {
     throw new Error("Cannot build note link: missing or invalid note uuid.");
   }
-  const noteTitle = typeof note.name === "string" && note.name.trim() ? note.name : UNTITLED_NOTE_NAME;
+  const noteTitle = getNoteDisplayName(note.name);
   return `[${noteTitle}](${AMPLENOTE_NOTE_URL_BASE}${note.uuid})`;
 }
 function formatExtractionDate(date) {
@@ -288,25 +161,27 @@ function stripInlineMarkdown(text) {
   return text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`~]/g, "").trim();
 }
 function findHeadingLineIndex(lines, targetHeading, headingOrdinal) {
-  const headings = collectMarkdownHeadings(lines);
+  const headings = collectMarkdownHeadings(lines).map((heading) => ({
+    ...heading,
+    strippedText: stripInlineMarkdown(heading.text)
+  }));
   const targetText = targetHeading.text.trim();
   const strippedTargetText = stripInlineMarkdown(targetText);
   const targetLevel = targetHeading.level;
+  const matchesTarget = (heading) => heading.text === targetText || heading.strippedText === strippedTargetText;
   const ordinalMatch = headings[headingOrdinal];
-  if (ordinalMatch && (!targetLevel || ordinalMatch.level === targetLevel) && (ordinalMatch.text === targetText || stripInlineMarkdown(ordinalMatch.text) === strippedTargetText)) {
+  if (ordinalMatch && (!targetLevel || ordinalMatch.level === targetLevel) && matchesTarget(ordinalMatch)) {
     return ordinalMatch.lineIndex;
   }
-  const exactMatch = headings.find(
-    (heading) => (!targetLevel || heading.level === targetLevel) && (heading.text === targetText || stripInlineMarkdown(heading.text) === strippedTargetText)
+  const levelAndTextMatch = headings.find(
+    (heading) => (!targetLevel || heading.level === targetLevel) && matchesTarget(heading)
   );
-  if (exactMatch) {
-    return exactMatch.lineIndex;
+  if (levelAndTextMatch) {
+    return levelAndTextMatch.lineIndex;
   }
-  const textMatch = headings.find(
-    (heading) => heading.text === targetText || stripInlineMarkdown(heading.text) === strippedTargetText
-  );
-  if (textMatch) {
-    return textMatch.lineIndex;
+  const textOnlyMatch = headings.find(matchesTarget);
+  if (textOnlyMatch) {
+    return textOnlyMatch.lineIndex;
   }
   throw new Error(`Could not locate header "${targetText}" in destination note.`);
 }
@@ -338,6 +213,216 @@ function insertContentUnderHeader(markdown, targetHeading, headingOrdinal, conte
   }
   return updatedLines.join(lineEnding);
 }
+function getLeadingIndentLength(line) {
+  const match = line.match(/^[ \t]*/);
+  return match ? match[0].length : 0;
+}
+function normalizeRelativeBulletLine(line, baseIndentLength) {
+  const leadingLen = getLeadingIndentLength(line);
+  const relativeLine = line.slice(Math.min(baseIndentLength, leadingLen));
+  return relativeLine.trimEnd().replace(/^([ \t]*)[-*+]\s+/, "$1- ");
+}
+function replaceUniqueSelectionInMarkdown(markdown, selectedText, replacementText) {
+  if (typeof markdown !== "string" || typeof selectedText !== "string" || typeof replacementText !== "string") {
+    return { updatedMarkdown: markdown, replaced: false };
+  }
+  const lineEnding = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const normalizedMarkdown = markdown.replace(/\r\n/g, "\n");
+  const candidates = [selectedText.replace(/\r\n/g, "\n")];
+  const trimmedCandidate = candidates[0].trim();
+  if (trimmedCandidate && trimmedCandidate !== candidates[0]) {
+    candidates.push(trimmedCandidate);
+  }
+  for (const candidate of candidates) {
+    if (!candidate) {
+      continue;
+    }
+    const firstIdx = normalizedMarkdown.indexOf(candidate);
+    if (firstIdx !== -1 && firstIdx === normalizedMarkdown.lastIndexOf(candidate)) {
+      const before = normalizedMarkdown.slice(0, firstIdx);
+      const after = normalizedMarkdown.slice(firstIdx + candidate.length);
+      const replacedMarkdown = `${before}${replacementText}${after}`;
+      return {
+        updatedMarkdown: lineEnding === "\r\n" ? replacedMarkdown.replace(/\n/g, "\r\n") : replacedMarkdown,
+        replaced: true
+      };
+    }
+  }
+  const rawNeedleLines = trimmedCandidate ? trimmedCandidate.split("\n") : [];
+  if (rawNeedleLines.length === 0) {
+    return { updatedMarkdown: markdown, replaced: false };
+  }
+  const needleBaseIndent = getLeadingIndentLength(rawNeedleLines[0]);
+  const needleLines = rawNeedleLines.map(
+    (line) => normalizeRelativeBulletLine(line, needleBaseIndent)
+  );
+  const haystackLines = normalizedMarkdown.split("\n");
+  const matchStartIndices = [];
+  for (let i = 0; i <= haystackLines.length - needleLines.length; i++) {
+    const haystackBaseIndent = getLeadingIndentLength(haystackLines[i]);
+    let allMatch = true;
+    for (let j = 0; j < needleLines.length; j++) {
+      if (normalizeRelativeBulletLine(haystackLines[i + j], haystackBaseIndent) !== needleLines[j]) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) {
+      matchStartIndices.push(i);
+    }
+  }
+  if (matchStartIndices.length !== 1) {
+    return { updatedMarkdown: markdown, replaced: false };
+  }
+  const startIdx = matchStartIndices[0];
+  const firstMatchedLine = haystackLines[startIdx];
+  const indentLength = getLeadingIndentLength(firstMatchedLine);
+  const indent = firstMatchedLine.slice(0, indentLength);
+  const isIndentedBullet = indentLength > 0 && /^[ \t]*[-*+]\s+/.test(firstMatchedLine);
+  const formattedReplacement = isIndentedBullet ? `${indent}- ${replacementText}` : replacementText;
+  const updatedLines = [
+    ...haystackLines.slice(0, startIdx),
+    formattedReplacement,
+    ...haystackLines.slice(startIdx + needleLines.length)
+  ];
+  return {
+    updatedMarkdown: updatedLines.join(lineEnding),
+    replaced: true
+  };
+}
+
+// anp-05-extract-to-note/lib/amplenoteApi.js
+function normalizePromptValue(result) {
+  if (result === null || result === void 0) {
+    return null;
+  }
+  return Array.isArray(result) ? result[0] ?? null : result;
+}
+function validateNoteUuid(noteUuid, actionName) {
+  if (!noteUuid || typeof noteUuid !== "string") {
+    throw new Error(`Cannot ${actionName}: missing or invalid note UUID.`);
+  }
+}
+function getSelectionText(app, fallbackText = "") {
+  const selectionContent = app?.context?.selectionContent;
+  if (selectionContent !== null && selectionContent !== void 0) {
+    const formatted = selectionContent.toLocaleString();
+    if (formatted) {
+      return formatted;
+    }
+  }
+  return typeof fallbackText === "string" ? fallbackText : "";
+}
+async function findCurrentNote(app) {
+  const noteUuid = app?.context?.noteUUID;
+  if (!noteUuid || typeof noteUuid !== "string") {
+    throw new Error("Cannot find current note: missing or invalid noteUUID.");
+  }
+  try {
+    return await app.findNote({ uuid: noteUuid });
+  } catch (error) {
+    console.error("Failed to find current note:", error);
+    throw error;
+  }
+}
+async function promptDestinationNote(app, title = DESTINATION_PROMPT_TITLE, options = DESTINATION_PROMPT_OPTIONS) {
+  try {
+    const result = await app.prompt(title, options);
+    return normalizePromptValue(result);
+  } catch (error) {
+    console.error("Failed to prompt for destination note:", error);
+    throw error;
+  }
+}
+async function promptHeaderSelection(app, noteName, headerOptions) {
+  if (!Array.isArray(headerOptions) || headerOptions.length === 0) {
+    throw new Error("Cannot prompt for header selection: no header options provided.");
+  }
+  const displayName = getNoteDisplayName(noteName);
+  try {
+    const result = await app.prompt(`Select a header in "${displayName}"`, {
+      inputs: [
+        {
+          label: HEADER_SELECT_INPUT_LABEL,
+          type: "select",
+          options: headerOptions
+        }
+      ]
+    });
+    return normalizePromptValue(result);
+  } catch (error) {
+    console.error("Failed to prompt for destination header:", error);
+    throw error;
+  }
+}
+async function getNoteSections(app, noteUuid) {
+  validateNoteUuid(noteUuid, "get note sections");
+  try {
+    const sections = await app.getNoteSections({ uuid: noteUuid });
+    return Array.isArray(sections) ? sections : [];
+  } catch (error) {
+    console.error(`Failed to get sections for note ${noteUuid}:`, error);
+    throw error;
+  }
+}
+async function getNoteContent(app, noteUuid) {
+  validateNoteUuid(noteUuid, "get note content");
+  try {
+    return await app.getNoteContent({ uuid: noteUuid });
+  } catch (error) {
+    console.error(`Failed to get content for note ${noteUuid}:`, error);
+    throw error;
+  }
+}
+async function insertNoteContent(app, noteUuid, content) {
+  if (!noteUuid || typeof noteUuid !== "string") {
+    throw new Error("Cannot insert note content: missing or invalid destination note UUID.");
+  }
+  if (typeof content !== "string") {
+    throw new Error("Cannot insert note content: content must be a string.");
+  }
+  try {
+    return await app.insertNoteContent({ uuid: noteUuid }, content);
+  } catch (error) {
+    console.error(`Failed to insert content into note ${noteUuid}:`, error);
+    throw error;
+  }
+}
+async function replaceNoteContent(app, noteUuid, content, options) {
+  validateNoteUuid(noteUuid, "replace note content");
+  if (typeof content !== "string") {
+    throw new Error("Cannot replace note content: content must be a string.");
+  }
+  try {
+    return options ? await app.replaceNoteContent({ uuid: noteUuid }, content, options) : await app.replaceNoteContent({ uuid: noteUuid }, content);
+  } catch (error) {
+    console.error(`Failed to replace content for note ${noteUuid}:`, error);
+    throw error;
+  }
+}
+async function replaceSelection(app, content) {
+  if (typeof content !== "string") {
+    throw new Error("Cannot replace selection: content must be a string.");
+  }
+  if (typeof app?.context?.replaceSelection !== "function") {
+    throw new Error("Cannot replace selection: app.context.replaceSelection is unavailable.");
+  }
+  try {
+    return await app.context.replaceSelection(content);
+  } catch (error) {
+    console.error("Failed to replace selection:", error);
+    throw error;
+  }
+}
+async function alertUser(app, message) {
+  try {
+    if (typeof app?.alert === "function") {
+      await app.alert(message);
+    }
+  } catch (error) {
+    console.error("Failed to display alert:", error);
+  }
+}
 
 // anp-05-extract-to-note/lib/extractToNote.js
 async function prepareExtractionContext(app, fallbackText) {
@@ -361,6 +446,39 @@ function buildExtractionPayloads(sourceNote, destinationNote, selectedText) {
   const replacementText = buildReplacementText(destinationNoteLink, formattedDate);
   return { extractedContent, replacementText };
 }
+async function applySourceReplacement(app, sourceNoteUuid, selectedText, replacementText) {
+  try {
+    const replaced = await replaceSelection(app, replacementText);
+    if (replaced !== false) {
+      return null;
+    }
+  } catch (error) {
+    console.warn(
+      "replaceSelection failed; attempting note-content replacement fallback:",
+      error
+    );
+  }
+  try {
+    const sourceMarkdown = await getNoteContent(app, sourceNoteUuid);
+    if (typeof sourceMarkdown === "string") {
+      const { updatedMarkdown, replaced } = replaceUniqueSelectionInMarkdown(
+        sourceMarkdown,
+        selectedText,
+        replacementText
+      );
+      if (replaced) {
+        await replaceNoteContent(app, sourceNoteUuid, updatedMarkdown);
+        return null;
+      }
+    }
+  } catch (fallbackError) {
+    console.warn(
+      "Note-content replacement fallback failed; returning replacementText:",
+      fallbackError
+    );
+  }
+  return replacementText;
+}
 async function handleExtractToNote(app, text) {
   try {
     const context = await prepareExtractionContext(app, text);
@@ -377,7 +495,12 @@ async function handleExtractToNote(app, text) {
       context.selectedText
     );
     await insertNoteContent(app, destinationNote.uuid, extractedContent);
-    await replaceSelection(app, replacementText);
+    return await applySourceReplacement(
+      app,
+      context.sourceNote.uuid,
+      context.selectedText,
+      replacementText
+    );
   } catch (error) {
     console.error("Extract to Note failed:", error);
     await alertUser(app, `Failed to extract selection: ${error.message}`);
@@ -401,8 +524,7 @@ async function handleExtractToNoteUnderHeader(app, text) {
     const sections = await getNoteSections(app, destinationNote.uuid);
     const headingEntries = extractHeadingSections(sections);
     if (headingEntries.length === 0) {
-      const noteLabel = typeof destinationNote.name === "string" && destinationNote.name.trim() ? destinationNote.name : UNTITLED_NOTE_NAME;
-      await alertUser(app, `No headers found in "${noteLabel}".`);
+      await alertUser(app, `No headers found in "${getNoteDisplayName(destinationNote.name)}".`);
       return null;
     }
     const headerOptions = buildHeaderSelectOptions(headingEntries);
@@ -414,7 +536,8 @@ async function handleExtractToNoteUnderHeader(app, text) {
     if (selectedOrdinal === null || selectedOrdinal === void 0) {
       return null;
     }
-    const selectedEntry = headingEntries[Number(selectedOrdinal)];
+    const parsedOrdinal = typeof selectedOrdinal === "number" ? selectedOrdinal : typeof selectedOrdinal === "string" && /^\d+$/.test(selectedOrdinal.trim()) ? Number.parseInt(selectedOrdinal.trim(), 10) : -1;
+    const selectedEntry = headingEntries[parsedOrdinal];
     if (!selectedEntry) {
       return null;
     }
@@ -423,15 +546,22 @@ async function handleExtractToNoteUnderHeader(app, text) {
       destinationNote,
       context.selectedText
     );
-    const isSameNote = destinationNote.uuid === context.sourceNote.uuid;
-    if (isSameNote) {
-      await replaceSelection(app, replacementText);
-    }
-    const destinationMarkdown = await getNoteContent(app, destinationNote.uuid);
-    if (typeof destinationMarkdown !== "string") {
+    const initialDestinationMarkdown = await getNoteContent(app, destinationNote.uuid);
+    if (typeof initialDestinationMarkdown !== "string") {
       await alertUser(app, "Unable to read the destination note content.");
       return null;
     }
+    const isSameNote = destinationNote.uuid === context.sourceNote.uuid;
+    let sameNoteFallback = null;
+    if (isSameNote) {
+      sameNoteFallback = await applySourceReplacement(
+        app,
+        context.sourceNote.uuid,
+        context.selectedText,
+        replacementText
+      );
+    }
+    const destinationMarkdown = isSameNote ? await getNoteContent(app, destinationNote.uuid) ?? initialDestinationMarkdown : initialDestinationMarkdown;
     const updatedMarkdown = insertContentUnderHeader(
       destinationMarkdown,
       selectedEntry.section.heading,
@@ -439,9 +569,15 @@ async function handleExtractToNoteUnderHeader(app, text) {
       extractedContent
     );
     await replaceNoteContent(app, destinationNote.uuid, updatedMarkdown);
-    if (!isSameNote) {
-      await replaceSelection(app, replacementText);
+    if (isSameNote) {
+      return sameNoteFallback;
     }
+    return await applySourceReplacement(
+      app,
+      context.sourceNote.uuid,
+      context.selectedText,
+      replacementText
+    );
   } catch (error) {
     console.error("Extract to Note Under Headers failed:", error);
     await alertUser(app, `Failed to extract selection: ${error.message}`);

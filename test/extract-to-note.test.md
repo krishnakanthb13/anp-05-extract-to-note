@@ -5,8 +5,8 @@
 | Metric | Result |
 |:---|:---|
 | Total test suites | 5 ✅ |
-| Total tests | 58 |
-| Passed | 58 ✅ |
+| Total tests | 69 |
+| Passed | 69 ✅ |
 | Failed | 0 ❌ |
 | Skipped | 0 ⚠️ |
 | Confidence Score | 10/10 |
@@ -17,9 +17,9 @@
 | Suite | Tests | Coverage | Status |
 |:---|---:|:---|:---|
 | `test/constants.test.js` | 4 | Happy Path | ✅ Pass |
-| `test/formatting.test.js` | 21 | Happy Path, Edge Cases, Error Handling, Regression | ✅ Pass |
+| `test/formatting.test.js` | 26 | Happy Path, Edge Cases, Error Handling, Regression | ✅ Pass |
 | `test/amplenoteApi.test.js` | 17 | Happy Path, Edge Cases, Error Handling | ✅ Pass |
-| `test/extractToNote.test.js` | 11 | Happy Path, Edge Cases, Error Handling, Regression | ✅ Pass |
+| `test/extractToNote.test.js` | 17 | Happy Path, Edge Cases, Error Handling, Regression | ✅ Pass |
 | `test/extract-to-note.test.js` | 5 | Happy Path, Edge Cases, Error Handling | ✅ Pass |
 
 ## Feature & Regression Coverage
