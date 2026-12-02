@@ -1,6 +1,6 @@
 # Extract to Note (`anp-05-extract-to-note`)
 
-Extract formatted text from your active Amplenote note into any chosen destination note while leaving a dated bidirectional link trail between both notes.
+Extract formatted text from your active Amplenote note to the top of another note or directly beneath any chosen header while leaving a dated bidirectional link trail between both notes.
 
 ---
 
@@ -13,27 +13,32 @@ Extract formatted text from your active Amplenote note into any chosen destinati
    | Field | Value |
    | :--- | :--- |
    | `name` | Extract to Note |
-   | `description` | Extract selected formatted text to another note with bidirectional dated links. |
+   | `description` | Extract selected formatted text to another note (top of note or under a specific header) with bidirectional dated links. |
 
 3. Below the table, insert a JavaScript code block (` ```javascript `).
 4. Paste the full contents of [build/extract-to-note.compiled.js](build/extract-to-note.compiled.js) into the code block.
 5. Open **Account Settings** -> **Plugins** and enable your plugin note.
 
 ### Usage
-1. Highlight any text in an Amplenote note.
-2. Open the selection action menu and run **Extract to Note** (`replaceText`).
-3. Search for and pick a destination note in the prompt (`Select the note to transfer the selected Text!`).
-4. The plugin appends the extracted content (wrapped in `---` dividers with a source-note blockquote) to the destination note and replaces your original selection with a dated link to the destination note.
+Highlight any text in an Amplenote note and open the selection action menu to choose between two `replaceText` options (`<Plugin Name>: Note` and `<Plugin Name>: Header`):
+
+1. **Note** (inserts at the top of the destination note):
+   - Select your destination note from the prompt.
+   - The formatted block is inserted at the top of that note, and your selection is replaced with a dated link.
+2. **Header** (inserts directly beneath a specific header):
+   - Step 1: Select the destination note and click **Next**.
+   - Step 2: Pick a target header from the destination note's header dropdown (`# Heading`, `## Subheading`, etc.).
+   - The extracted block is inserted immediately below that heading without modifying any existing text, tasks, or sub-sections beneath it.
 
 ---
 
 ## Features
-- **Formatted Extraction**: Preserves the Markdown formatting of `app.context.selectionContent` when inserting into the destination note.
-- **Bidirectional Provenance**:
-  - Destination note receives a blockquote attribution linking back to the source note (`> Below Data was Extracted here From: [Source](...) on - *...*.`).
-  - Source note selection is replaced with `TO: [Destination](...) and Data was Extracted on *...*.`.
-- **Destination-First Safety**: Inserts into the destination note before replacing the source selection so content is never lost if insertion fails.
-- **Graceful Edge-Case Handling**: Safely exits on empty selections or cancelled prompts (`null`) and alerts on API errors.
+- **Two Extraction Modes**: Short, truncation-safe menu options for extracting to the top of a note (**Note**) or directly beneath a chosen header (**Header**).
+- **Non-Destructive Header Insertion**: Reads the destination note via `app.getNoteSections` and `app.getNoteContent`, locates the exact heading line (ignoring headings inside code fences and disambiguating duplicate headers), and splices the extracted block directly underneath while preserving all existing content.
+- **Clean Timestamp & Link Formatting**: Uses clean `en-US` timestamps in both destination and source notes (no raw `Date.toString()` or timezone suffix leaks) and falls back to `Untitled Note` when a note has no title.
+- **Formatted Selection Preservation**: Preserves Markdown formatting from `app.context.selectionContent` (with plain-text fallback).
+- **Destination-First Safety**: Writes to the destination note before replacing the source selection (or replaces selection first when targeting a header in the same note so the selection range stays intact).
+- **Graceful Edge-Case Handling**: Exits cleanly on empty selections, notes without headers, or cancelled prompts (`null`) and alerts on API errors.
 
 ---
 
@@ -56,7 +61,7 @@ Extract formatted text from your active Amplenote note into any chosen destinati
 From the repository root:
 
 ```powershell
-# Run Jest unit tests (5 suites, 40 tests)
+# Run Jest unit tests (5 suites, 58 tests)
 $env:NODE_OPTIONS="--experimental-vm-modules"; npx jest "anp-05-extract-to-note/test" --verbose
 
 # Build Amplenote-compatible IIFE bundle
@@ -66,6 +71,6 @@ node esbuild.js 05
 ---
 
 ## Contributing
-1. Keep pure formatting helpers in [lib/formatting.js](lib/formatting.js) and `app.*` calls isolated in [lib/amplenoteApi.js](lib/amplenoteApi.js).
+1. Keep pure formatting and markdown-splicing helpers in [lib/formatting.js](lib/formatting.js) and `app.*` calls isolated in [lib/amplenoteApi.js](lib/amplenoteApi.js).
 2. Run Prettier, ESLint, and the Jest suite before re-bundling with `node esbuild.js 05`.
 3. License details are not yet included in this plugin directory (add a `LICENSE` file during release preparation).

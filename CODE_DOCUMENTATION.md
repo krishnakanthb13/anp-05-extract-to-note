@@ -1,20 +1,19 @@
 # Code Documentation — Extract to Note Plugin
 
 ## Overview
-Extract to Note (`anp-05-extract-to-note`) is a modular ES-module Amplenote plugin bundled by `esbuild` into a single Amplenote-compatible IIFE ([build/extract-to-note.compiled.js](build/extract-to-note.compiled.js)). All pure Markdown and timestamp formatting lives in [lib/formatting.js](lib/formatting.js), static strings and prompt configuration live in [lib/constants.js](lib/constants.js), and all `app.*` side effects are isolated inside [lib/amplenoteApi.js](lib/amplenoteApi.js).
+Extract to Note (`anp-05-extract-to-note`) is a modular ES-module Amplenote plugin bundled by `esbuild` into a single Amplenote-compatible IIFE ([build/extract-to-note.compiled.js](build/extract-to-note.compiled.js)). All pure Markdown, timestamp, and header-splicing logic lives in [lib/formatting.js](lib/formatting.js), static strings and prompt configurations live in [lib/constants.js](lib/constants.js), and all `app.*` side effects are isolated inside [lib/amplenoteApi.js](lib/amplenoteApi.js).
 
 ---
 
 ## Architecture & Flow
 
 ```text
-extract-to-note.js (replaceText)
-        │
-        ▼
-lib/extractToNote.js (handleExtractToNote)
-   ├──► lib/amplenoteApi.js  ──► getSelectionText, findCurrentNote, promptDestinationNote
-   ├──► lib/formatting.js    ──► buildNoteLink, formatExtractionDate, buildExtractedContent, buildReplacementText
-   └──► lib/amplenoteApi.js  ──► insertNoteContent, replaceSelection, alertUser (on error)
+extract-to-note.js
+  ├── replaceText.Note   ──► handleExtractToNote
+  └── replaceText.Header ► handleExtractToNoteUnderHeader
+                                 │
+                                 ▼
+                    lib/amplenoteApi.js & lib/formatting.js
 ```
 
 ---
@@ -22,39 +21,52 @@ lib/extractToNote.js (handleExtractToNote)
 ## Core Modules
 
 ### 1. Entry Point ([extract-to-note.js](extract-to-note.js))
-Imports `handleExtractToNote` from [lib/extractToNote.js](lib/extractToNote.js) and exports `{ replaceText: handleExtractToNote }` as the Amplenote plugin object.
+Imports `handleExtractToNote` and `handleExtractToNoteUnderHeader` from [lib/extractToNote.js](lib/extractToNote.js) and exports concise action keys so Amplenote's prefixed selection menu does not truncate them:
+- `replaceText.Note`
+- `replaceText.Header`
 
 ### 2. Workflow Orchestrator ([lib/extractToNote.js](lib/extractToNote.js))
-Exports `handleExtractToNote(app)`:
-1. **Selection check**: Reads `getSelectionText(app)`. If empty, returns `null` immediately without querying notes or prompting the user.
-2. **Source note lookup**: Calls `findCurrentNote(app)`. If `null`, logs an error, notifies the user via `alertUser(app, ...)`, and returns `null`.
-3. **Destination prompt**: Calls `promptDestinationNote(app)`. If the user cancels (`null`), returns `null` gracefully without modifying any notes.
-4. **Content assembly**: Captures `extractedAt = new Date()`, builds the source backlink and blockquote block via `buildNoteLink` + `buildExtractedContent`, and builds the dated replacement link via `formatExtractionDate` + `buildReplacementText`.
-5. **Apply changes**: Calls `insertNoteContent(app, destinationNote.uuid, extractedContent)` first, then `replaceSelection(app, replacementText)`.
-6. **Error handling**: Wraps the full workflow in `try/catch`, logs failures via `console.error`, alerts the user via `alertUser`, and resolves to `null`.
+Shared helpers (`prepareExtractionContext`, `buildExtractionPayloads`) eliminate duplicate setup/formatting across both handlers:
+- `handleExtractToNote(app, text)`:
+  1. Validates non-empty selection (`getSelectionText(app, text)`) and active source note (`findCurrentNote(app)`).
+  2. Prompts for destination note (`promptDestinationNote(app)`), exiting cleanly on `null`.
+  3. Builds formatted block + replacement link, inserts at top of destination (`insertNoteContent`), and replaces source selection (`replaceSelection`).
+- `handleExtractToNoteUnderHeader(app, text)`:
+  1. Validates selection and source note, then prompts for destination note with `primaryAction: { label: "Next" }`.
+  2. Calls `getNoteSections(app, destinationNote.uuid)` and filters heading sections (`extractHeadingSections`). Alerts and exits if no headers exist.
+  3. Builds disambiguated select options (`buildHeaderSelectOptions`) and prompts via `promptHeaderSelection`.
+  4. Reads full destination Markdown (`getNoteContent`), splices the extracted block directly beneath the target heading line (`insertContentUnderHeader`), and writes via `replaceNoteContent`—preserving all existing content beneath the header.
+  5. Replaces the source selection after writing (or before rewriting when `destinationNote.uuid === sourceNote.uuid` so the active selection range is not invalidated).
 
 ### 3. Amplenote API Wrapper ([lib/amplenoteApi.js](lib/amplenoteApi.js))
-Isolates every `app.*` and `app.context.*` call behind input validation and `try/catch`:
-- `getSelectionText(app)`: Uses optional chaining (`app?.context?.selectionContent?.toLocaleString() ?? ""`) so missing context never throws.
-- `findCurrentNote(app)`: Validates `app?.context?.noteUUID` as a non-empty string before calling `app.findNote({ uuid })`.
-- `promptDestinationNote(app)`: Invokes `app.prompt(DESTINATION_PROMPT_TITLE, DESTINATION_PROMPT_OPTIONS)`.
-- `insertNoteContent(app, noteUuid, content)`: Validates `noteUuid` (non-empty string) and `content` (string) before calling `app.insertNoteContent({ uuid: noteUuid }, content)`.
-- `replaceSelection(app, content)`: Validates `content` (string) before calling `app.context.replaceSelection(content)`.
-- `alertUser(app, message)`: Invokes `app.alert(message)` when available and swallows alert errors after logging.
+Isolates every `app.*` and `app.context.*` call behind input validation, array/null prompt normalization, and `try/catch`:
+- `getSelectionText(app, fallbackText)`
+- `findCurrentNote(app)`
+- `promptDestinationNote(app, title, options)`
+- `promptHeaderSelection(app, noteName, headerOptions)`
+- `getNoteSections(app, noteUuid)`
+- `getNoteContent(app, noteUuid)`
+- `insertNoteContent(app, noteUuid, content)`
+- `replaceNoteContent(app, noteUuid, content, options)`
+- `replaceSelection(app, content)`
+- `alertUser(app, message)`
 
-### 4. Formatting Helpers ([lib/formatting.js](lib/formatting.js))
+### 4. Formatting & Header Splicing Helpers ([lib/formatting.js](lib/formatting.js))
 Pure, side-effect-free helpers with boundary validation:
-- `buildNoteLink(note)`: Validates `note?.uuid` (non-empty string) and formats `[name](https://www.amplenote.com/notes/<uuid>)` (defaulting non-string names to `""`).
-- `formatExtractionDate(date)`: Validates a `Date` instance and formats using `DATE_FORMAT_LOCALE` (`"en-US"`) and `DATE_FORMAT_OPTIONS`, stripping a trailing comma-prefixed 3-letter timezone code (`/,\s\w{3}$/`).
-- `buildExtractedContent(srcNoteLink, textWithFormatting, date)`: Wraps the extracted text between `---` horizontal rules with a `> Below Data was Extracted here From: ...` blockquote header.
+- `buildNoteLink(note)`: Formats `[name](https://www.amplenote.com/notes/<uuid>)` with `"Untitled Note"` fallback for blank/null titles.
+- `formatExtractionDate(date)`: Formats `en-US` date-time strings without timezone offset leaks.
+- `buildExtractedContent(srcNoteLink, textWithFormatting, date)`: Wraps extracted text between `---` rules with a cleanly formatted timestamp blockquote.
 - `buildReplacementText(destNoteLink, formattedDate)`: Returns `TO: <destNoteLink> and Data was Extracted on *<formattedDate>*.`.
+- `extractHeadingSections(sections)`: Filters `app.getNoteSections` results to heading-bearing sections paired with 0-based heading ordinals.
+- `buildHeaderSelectOptions(headingEntries)`: Generates `# Heading` select options, adding `(1)`, `(2)` suffixes when duplicate headings share level and text.
+- `insertContentUnderHeader(markdown, targetHeading, headingOrdinal, contentToInsert)`: Locates the target heading line (skipping fenced code blocks, stripping trailing HTML comment metadata like `<!-- {"collapsed": true} -->` and inline markdown for matching, and respecting duplicate ordinals) and inserts the extracted block immediately beneath it while preserving all existing lines and CRLF/LF line endings.
 
 ### 5. Constants ([lib/constants.js](lib/constants.js))
-Defines `AMPLENOTE_NOTE_URL_BASE`, `HORIZONTAL_RULE`, `DATE_FORMAT_LOCALE`, `DATE_FORMAT_OPTIONS`, `DESTINATION_PROMPT_TITLE`, and `DESTINATION_PROMPT_OPTIONS`.
+Defines `AMPLENOTE_NOTE_URL_BASE`, `HORIZONTAL_RULE`, `DATE_FORMAT_LOCALE`, `DATE_FORMAT_OPTIONS`, `UNTITLED_NOTE_NAME`, `DESTINATION_PROMPT_TITLE`, `DESTINATION_PROMPT_OPTIONS`, `HEADER_DESTINATION_PROMPT_TITLE`, `HEADER_DESTINATION_PROMPT_OPTIONS`, and `HEADER_SELECT_INPUT_LABEL`.
 
 ---
 
 ## Build & Testing
 - **Bundler**: [esbuild.js](../esbuild.js) (`node esbuild.js 05` / `npm run build -- 05`) → outputs IIFE bundle at [build/extract-to-note.compiled.js](build/extract-to-note.compiled.js).
-- **Unit Tests**: 5 Jest suites (40 tests) under [test/](test/) (`constants.test.js`, `formatting.test.js`, `amplenoteApi.test.js`, `extractToNote.test.js`, `extract-to-note.test.js`).
+- **Unit Tests**: 5 Jest suites (58 tests) under [test/](test/).
 - **Security Audit**: Documented in [SECURITY.md](SECURITY.md).

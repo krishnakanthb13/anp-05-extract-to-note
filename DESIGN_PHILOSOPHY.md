@@ -1,7 +1,7 @@
 # Design Philosophy — Extract to Note Plugin
 
 ## Goal
-Make moving selected content out of an active Amplenote note into another note effortless, traceable, and safe—preserving formatting in the destination note while leaving a clear, dated backlink trail in both notes.
+Make moving selected content out of an active Amplenote note into either the top of another note or directly beneath a specific header effortless, traceable, and non-destructive—preserving formatting and existing section content while leaving a dated backlink trail in both notes.
 
 ---
 
@@ -9,21 +9,25 @@ Make moving selected content out of an active Amplenote note into another note e
 
 ### 1. Bidirectional Provenance by Default
 Extracting text shouldn't break context. Every extraction leaves two complementary breadcrumbs:
-- **In the destination note**: A horizontal-ruled blockquote noting the source note link and extraction timestamp directly above the moved content.
+- **In the destination note**: A horizontal-ruled blockquote noting the source note link and clean extraction timestamp directly above the moved content.
 - **In the source note**: A concise replacement line (`TO: [Destination](...) and Data was Extracted on *...*.`) so the reader always knows where the content went and when.
 
-### 2. Destination-First Safety
-When moving content between notes, writing to the destination must succeed before modifying the source selection:
-- `insertNoteContent` executes before `replaceSelection`. If inserting into the destination note fails, the original selection in the source note remains untouched rather than being lost.
+### 2. Non-Destructive Header Targeting
+Amplenote's `app.insertNoteContent` only inserts at the top or bottom of a note, while `app.replaceNoteContent(..., { section })` overwrites the entire section body (and `getNoteSections` treats `---` horizontal rules as section boundaries). To paste extracted text immediately below a chosen header **without altering any existing text, tasks, or horizontal rules beneath it**, the plugin:
+1. Lists heading sections via `app.getNoteSections` for the two-step picker.
+2. Reads the full note via `app.getNoteContent` and splices the extracted block directly beneath the matched heading line, leaving every subsequent line untouched.
 
-### 3. Pure Formatting Core, Isolated `app.*` Boundary
-All Markdown and timestamp formatting (`lib/formatting.js`) is deterministic, pure, and free of `app.*` dependencies, while all Amplenote API interactions live exclusively in [lib/amplenoteApi.js](lib/amplenoteApi.js). This separation makes formatting rules easy to unit-test without mocking Amplenote internals.
+### 3. Destination-First Safety (with Same-Note Awareness)
+For cross-note extractions, writing to the destination always runs before replacing the source selection—so if writing fails, no source content is lost. When extracting under a header within the **same** note, replacing the active selection runs first so rewriting the note via `replaceNoteContent` does not invalidate the editor selection range.
 
-### 4. Graceful Degradation on Cancel & Edge Cases
-In real editor workflows, users frequently trigger a `replaceText` action with nothing selected or dismiss a note picker dialog mid-action:
+### 4. Pure Core, Isolated `app.*` Boundary
+All Markdown, timestamp formatting, and heading-splicing logic (`lib/formatting.js`) is deterministic, pure, and free of `app.*` dependencies, while all Amplenote API interactions live exclusively in [lib/amplenoteApi.js](lib/amplenoteApi.js).
+
+### 5. Concise Menu Labels for Amplenote UI
+Amplenote prefixes `replaceText` sub-actions with the plugin's note name (e.g., `Extract to a note 2.0: ...`) and truncates long labels in the selection menu. Keeping the option keys short (`Note` and `Header`) ensures both actions remain clearly distinguishable in the menu.
+
+### 6. Graceful Degradation on Cancel & Edge Cases
 - Empty selections return `null` immediately before prompting.
-- Cancelled prompts (`null` return from `app.prompt`) exit cleanly with no error alerts and no note mutations.
-- Missing note handles or API failures are caught, logged, and surfaced via `app.alert` rather than failing silently or crashing with an unhandled `TypeError`.
-
-### 5. Zero-Config Simplicity
-The plugin requires no `app.settings` configuration—just select text, pick a destination note, and extract.
+- Notes without headers alert clearly and exit without mutating content.
+- Cancelled note or header prompts (`null` return from `app.prompt`) exit cleanly with no error alerts and no note mutations.
+- Missing note handles or API failures are caught, logged, and surfaced via `app.alert`.
