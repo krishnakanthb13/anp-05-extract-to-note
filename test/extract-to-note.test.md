@@ -5,8 +5,8 @@
 | Metric | Result |
 |:---|:---|
 | Total test suites | 5 ✅ |
-| Total tests | 40 |
-| Passed | 40 ✅ |
+| Total tests | 58 |
+| Passed | 58 ✅ |
 | Failed | 0 ❌ |
 | Skipped | 0 ⚠️ |
 | Confidence Score | 10/10 |
@@ -16,17 +16,17 @@
 
 | Suite | Tests | Coverage | Status |
 |:---|---:|:---|:---|
-| `test/constants.test.js` | 3 | Happy Path | ✅ Pass |
-| `test/formatting.test.js` | 11 | Happy Path, Edge Cases, Error Handling, Regression | ✅ Pass |
-| `test/amplenoteApi.test.js` | 15 | Happy Path, Edge Cases, Error Handling | ✅ Pass |
-| `test/extractToNote.test.js` | 7 | Happy Path, Edge Cases, Error Handling, Regression | ✅ Pass |
-| `test/extract-to-note.test.js` | 4 | Happy Path, Edge Cases, Error Handling | ✅ Pass |
+| `test/constants.test.js` | 4 | Happy Path | ✅ Pass |
+| `test/formatting.test.js` | 21 | Happy Path, Edge Cases, Error Handling, Regression | ✅ Pass |
+| `test/amplenoteApi.test.js` | 17 | Happy Path, Edge Cases, Error Handling | ✅ Pass |
+| `test/extractToNote.test.js` | 11 | Happy Path, Edge Cases, Error Handling, Regression | ✅ Pass |
+| `test/extract-to-note.test.js` | 5 | Happy Path, Edge Cases, Error Handling | ✅ Pass |
 
-## Regression & Runtime Notes
+## Feature & Regression Coverage
 
-- **Prompt Cancellation Guard**: Verified that cancelling `app.prompt` (`null` return) resolves gracefully to `null` without throwing a `TypeError` or mutating notes.
-- **Empty Selection & Missing Note Guards**: Verified early `null` return on empty selection and graceful alert + `null` return when `findCurrentNote` returns `null` or `insertNoteContent` / `replaceSelection` fails.
-- **Timezone Suffix Observation**: `formatExtractionDate` currently applies `.replace(/,\s\w{3}$/, "")`. In modern Node.js ICU (`en-US`), `toLocaleString` with `timeZoneName: "short"` can emit space-separated or offset suffixes such as `GMT+5:30` (without a leading comma), which the existing regex does not strip. Preserved as-is without modifying source files.
+- **Header Targeting (`replaceText.Header`)**: Verified two-step prompt flow (note picker with `Next` primary action → `app.getNoteSections` → header `select` dropdown), direct splicing beneath the chosen heading via `insertContentUnderHeader`, and full preservation of existing tasks, paragraphs, horizontal rules, and later sections.
+- **Formatting Fixes**: Verified `formatExtractionDate` omits `timeZoneName` so no `GMT+5:30` / timezone suffix leaks, `buildExtractedContent` uses the clean formatted timestamp instead of raw `Date.toString()`, and `buildNoteLink` falls back to `"Untitled Note"` when `note.name` is blank or `null`.
+- **Same-Note & Edge Guards**: Verified same-note header extraction replaces selection before rewriting note content, empty-header notes alert and exit cleanly, and cancelled prompts return `null` with no side effects.
 
 ## Artifacts
 

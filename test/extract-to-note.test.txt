@@ -4,23 +4,24 @@ Date: 2026-12-02
 Summary
 -------
 Total test suites   : 5 passed (5 total)
-Total tests         : 40
-Passed              : 40
+Total tests         : 58
+Passed              : 58
 Failed              : 0
 Skipped             : 0
 Confidence Score    : 10/10
 Regression Coverage : Yes
-Execution Time      : 3.835 s
+Execution Time      : 3.278 s
 
 Suite Breakdown
 ---------------
-1. test/constants.test.js       : 3 passed (Happy Path)
-2. test/formatting.test.js      : 11 passed (Happy Path, Edge Cases, Error Handling, Regression)
-3. test/amplenoteApi.test.js    : 15 passed (Happy Path, Edge Cases, Error Handling)
-4. test/extractToNote.test.js   : 7 passed (Happy Path, Edge Cases, Error Handling, Regression)
-5. test/extract-to-note.test.js : 4 passed (Happy Path, Edge Cases, Error Handling)
+1. test/constants.test.js       : 4 passed (Happy Path)
+2. test/formatting.test.js      : 21 passed (Happy Path, Edge Cases, Error Handling, Regression)
+3. test/amplenoteApi.test.js    : 17 passed (Happy Path, Edge Cases, Error Handling)
+4. test/extractToNote.test.js   : 11 passed (Happy Path, Edge Cases, Error Handling, Regression)
+5. test/extract-to-note.test.js : 5 passed (Happy Path, Edge Cases, Error Handling)
 
 Notes
 -----
 - Raw execution log saved to: anp-05-extract-to-note/test/extract-to-note.test.log
-- Runtime observation: formatExtractionDate() uses `.replace(/,\s\w{3}$/, "")`, which strips comma-prefixed 3-letter timezones (e.g., `, UTC`) but leaves space-separated or offset timezones (e.g., `GMT+5:30`) intact in Node.js ICU output. Source was not modified per anp_test policy.
+- Verified both "Note" (top of note) and "Header" (note picker -> Next -> header dropdown -> splice beneath heading preserving existing content) replaceText options.
+- Verified clean timestamp formatting without trailing timezone offset artifacts in both source and destination notes.
