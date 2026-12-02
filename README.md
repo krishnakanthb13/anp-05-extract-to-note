@@ -34,11 +34,12 @@ Highlight any text in an Amplenote note and open the selection action menu to ch
 
 ## Features
 - **Two Extraction Modes**: Short, truncation-safe menu options for extracting to the top of a note (**Note**) or directly beneath a chosen header (**Header**).
-- **Non-Destructive Header Insertion**: Reads the destination note via `app.getNoteSections` and `app.getNoteContent`, locates the exact heading line (ignoring headings inside code fences and disambiguating duplicate headers), and splices the extracted block directly underneath while preserving all existing content.
-- **Clean Timestamp & Link Formatting**: Uses clean `en-US` timestamps in both destination and source notes (no raw `Date.toString()` or timezone suffix leaks) and falls back to `Untitled Note` when a note has no title.
+- **Non-Destructive Header Insertion**: Reads the destination note via `app.getNoteSections` and `app.getNoteContent`, locates the exact heading line (skipping headings inside code fences, supporting ATX/indented/`===` setext headings, disambiguating duplicate headers), and splices the extracted block directly underneath while preserving all existing content.
+- **Clean Timestamp & Link Formatting**: Uses clean `en-US` timestamps in both destination and source notes and falls back to `Untitled Note` when a note has no title. Note titles are escaped for Markdown (`]`, `[`, newlines) so provenance links never break.
 - **Formatted Selection Preservation**: Preserves Markdown formatting from `app.context.selectionContent` (with plain-text fallback).
-- **Destination-First Safety**: Writes to the destination note before replacing the source selection (or replaces selection first when targeting a header in the same note so the selection range stays intact).
-- **Graceful Edge-Case Handling**: Exits cleanly on empty selections, notes without headers, or cancelled prompts (`null`) and alerts on API errors.
+- **Write Integrity, Destination-First**: Every `app.replaceNoteContent` result is checked; a rejected write aborts before touching the source selection. Completed and hidden tasks are preserved on every whole-note rewrite (`includeCompletedTasks` / `includeHiddenTasks`). Same-note header extraction is a single atomic rewrite, so a failure never loses the selection.
+- **Duplicate-Extraction Guard**: Re-extracting the same selection into a note already containing that provenance line is skipped with a notice instead of inserting a duplicate block.
+- **Graceful Edge-Case Handling**: Exits cleanly on empty/whitespace-only selections, notes without headers, or cancelled prompts (`null`); rejects over-limit writes (100k insert / 200k note) before writing; alerts on API errors without leaking internals.
 
 ---
 
@@ -61,7 +62,7 @@ Highlight any text in an Amplenote note and open the selection action menu to ch
 From the repository root:
 
 ```powershell
-# Run Jest unit tests (5 suites, 69 tests)
+# Run Jest unit tests (5 suites, 95 tests)
 $env:NODE_OPTIONS="--experimental-vm-modules"; npx jest "anp-05-extract-to-note/test" --verbose
 
 # Build Amplenote-compatible IIFE bundle
@@ -73,4 +74,4 @@ node esbuild.js 05
 ## Contributing
 1. Keep pure formatting and markdown-splicing helpers in [lib/formatting.js](lib/formatting.js) and `app.*` calls isolated in [lib/amplenoteApi.js](lib/amplenoteApi.js).
 2. Run Prettier, ESLint, and the Jest suite before re-bundling with `node esbuild.js 05`.
-3. License details are not yet included in this plugin directory (add a `LICENSE` file during release preparation).
+3. Released under the GNU General Public License v3.0 — see [LICENSE](LICENSE).
