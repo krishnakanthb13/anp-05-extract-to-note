@@ -228,9 +228,12 @@ describe("amplenoteApi — Error Handling", () => {
         expect(consoleErrorSpy).toHaveBeenCalled();
     });
 
-    it("replaceSelection validates content and logs API errors", async () => {
+    it("replaceSelection validates content, runtime availability, and logs API errors", async () => {
         const app = createMockApp();
         await expect(replaceSelection(app, 123)).rejects.toThrow("content must be a string");
+        await expect(replaceSelection({ context: {} }, "new text")).rejects.toThrow(
+            "replaceSelection is unavailable"
+        );
 
         const failingApp = createMockApp({
             context: { replaceSelection: jest.fn().mockRejectedValue(new Error("Replace failed")) },

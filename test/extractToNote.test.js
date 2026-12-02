@@ -202,7 +202,44 @@ describe("extractToNote — Edge Cases & Regression", () => {
         const result = await handleExtractToNoteUnderHeader(app);
 
         expect(result).toBeNull();
-        expect(callOrder).toEqual(["replaceSelection", "getNoteContent", "replaceNoteContent"]);
+        expect(callOrder).toEqual([
+            "getNoteContent",
+            "replaceSelection",
+            "getNoteContent",
+            "replaceNoteContent",
+        ]);
+    });
+
+    it("exits cleanly when header prompt returns empty string instead of coercing to index 0", async () => {
+        const promptMock = jest
+            .fn()
+            .mockResolvedValueOnce({ name: "Dest Note", uuid: "dest-456" })
+            .mockResolvedValueOnce("");
+        const app = createMockApp({ prompt: promptMock });
+
+        const result = await handleExtractToNoteUnderHeader(app);
+
+        expect(result).toBeNull();
+        expect(app.getNoteContent).not.toHaveBeenCalled();
+        expect(app.replaceNoteContent).not.toHaveBeenCalled();
+    });
+
+    it("aborts before mutating same-note selection when getNoteContent returns null", async () => {
+        const promptMock = jest
+            .fn()
+            .mockResolvedValueOnce({ name: "Source Note", uuid: "src-123" })
+            .mockResolvedValueOnce("0");
+        const app = createMockApp({
+            prompt: promptMock,
+            getNoteContent: jest.fn().mockResolvedValue(null),
+        });
+
+        const result = await handleExtractToNoteUnderHeader(app);
+
+        expect(result).toBeNull();
+        expect(app.context.replaceSelection).not.toHaveBeenCalled();
+        expect(app.replaceNoteContent).not.toHaveBeenCalled();
+        expect(app.alert).toHaveBeenCalledWith("Unable to read the destination note content.");
     });
 });
 
@@ -255,6 +292,76 @@ describe("extractToNote — Error Handling", () => {
         expect(app.context.replaceSelection).not.toHaveBeenCalled();
         expect(app.alert).toHaveBeenCalledWith(
             "Failed to extract selection: Section write failed"
+        );
+    });
+
+    it("returns replacementText fallback when replaceSelection resolves to false in Note mode", async () => {
+        const app = createMockApp({
+            context: { replaceSelection: jest.fn().mockResolvedValue(false) },
+        });
+        const result = await handleExtractToNote(app);
+
+        expect(result).toMatch(
+            /^TO: \[Dest Note\]\(https:\/\/www\.amplenote\.com\/notes\/dest-456\) and Data was Extracted on \*.*\*\.$/
+        );
+        expect(app.alert).not.toHaveBeenCalled();
+    });
+
+    it("returns replacementText fallback when replaceSelection resolves to false in Header mode", async () => {
+        const promptMock = jest
+            .fn()
+            .mockResolvedValueOnce({ name: "Dest Note", uuid: "dest-456" })
+            .mockResolvedValueOnce("0");
+        const app = createMockApp({
+            prompt: promptMock,
+            context: { replaceSelection: jest.fn().mockResolvedValue(false) },
+        });
+        const result = await handleExtractToNoteUnderHeader(app);
+
+        expect(result).toMatch(
+            /^TO: \[Dest Note\]\(https:\/\/www\.amplenote\.com\/notes\/dest-456\) and Data was Extracted on \*.*\*\.$/
+        );
+        expect(app.alert).not.toHaveBeenCalled();
+    });
+
+    it("warns and returns replacementText fallback if replaceSelection rejects after destination write", async () => {
+        const consoleWarnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+        const app = createMockApp({
+            context: {
+                replaceSelection: jest.fn().mockRejectedValue(new Error("Context lost")),
+            },
+        });
+
+        const result = await handleExtractToNote(app);
+
+        expect(result).toMatch(
+            /^TO: \[Dest Note\]\(https:\/\/www\.amplenote\.com\/notes\/dest-456\) and Data was Extracted on \*.*\*\.$/
+        );
+        expect(consoleWarnSpy).toHaveBeenCalled();
+        expect(app.alert).not.toHaveBeenCalled();
+        consoleWarnSpy.mockRestore();
+    });
+
+    it("replaces bullet-list selection in source note via replaceNoteContent when replaceSelection returns false", async () => {
+        const app = createMockApp({
+            getNoteContent: jest
+                .fn()
+                .mockResolvedValue("# Source\n\n- Bullet one\n- Bullet two\n\nKeep me"),
+            context: {
+                selectionContent: "- Bullet one\n- Bullet two",
+                noteUUID: "src-123",
+                replaceSelection: jest.fn().mockResolvedValue(false),
+            },
+        });
+
+        const result = await handleExtractToNote(app);
+
+        expect(result).toBeNull();
+        expect(app.replaceNoteContent).toHaveBeenCalledWith(
+            { uuid: "src-123" },
+            expect.stringMatching(
+                /^# Source\n\nTO: \[Dest Note\]\(https:\/\/www\.amplenote\.com\/notes\/dest-456\) and Data was Extracted on \*.*\*\.\n\nKeep me$/
+            )
         );
     });
 });

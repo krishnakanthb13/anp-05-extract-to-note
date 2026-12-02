@@ -1,5 +1,6 @@
 import { jest } from "@jest/globals";
 import {
+    getNoteDisplayName,
     buildNoteLink,
     formatExtractionDate,
     buildExtractedContent,
@@ -7,6 +8,7 @@ import {
     extractHeadingSections,
     buildHeaderSelectOptions,
     insertContentUnderHeader,
+    replaceUniqueSelectionInMarkdown,
 } from "../lib/formatting.js";
 
 describe("buildNoteLink — Happy Path", () => {
@@ -317,5 +319,68 @@ describe("insertContentUnderHeader — Error Handling", () => {
         expect(() => insertContentUnderHeader("# Other", { text: "Missing", level: 1 }, 0, "x")).toThrow(
             'Could not locate header "Missing"'
         );
+    });
+});
+
+describe("replaceUniqueSelectionInMarkdown", () => {
+    it("replaces a unique multi-bullet selection in source note markdown", () => {
+        const markdown = "# Daily\n\n- Bullet one\n- Bullet two\n\nFooter";
+        const result = replaceUniqueSelectionInMarkdown(
+            markdown,
+            "- Bullet one\n- Bullet two",
+            "TO: [Archive](https://www.amplenote.com/notes/a1) and Data was Extracted on *Wed*."
+        );
+
+        expect(result).toEqual({
+            updatedMarkdown:
+                "# Daily\n\nTO: [Archive](https://www.amplenote.com/notes/a1) and Data was Extracted on *Wed*.\n\nFooter",
+            replaced: true,
+        });
+    });
+
+    it("matches across differing bullet markers (* vs -) and preserves nested indentation", () => {
+        const markdown = "- Parent\n  * Child A\n  * Child B\n- Sibling";
+        const result = replaceUniqueSelectionInMarkdown(
+            markdown,
+            "- Child A\n- Child B",
+            "TO: [Dest](u)"
+        );
+
+        expect(result).toEqual({
+            updatedMarkdown: "- Parent\n  - TO: [Dest](u)\n- Sibling",
+            replaced: true,
+        });
+    });
+
+    it("returns replaced false when selection appears multiple times or is missing", () => {
+        const duplicateMd = "- Repeat\n- Repeat";
+        expect(replaceUniqueSelectionInMarkdown(duplicateMd, "- Repeat", "TO: [D](u)")).toEqual({
+            updatedMarkdown: duplicateMd,
+            replaced: false,
+        });
+
+        expect(replaceUniqueSelectionInMarkdown("# Note", "- Missing", "TO: [D](u)")).toEqual({
+            updatedMarkdown: "# Note",
+            replaced: false,
+        });
+    });
+
+    it("does not match nested bullets against flat bullets of different relative indentation", () => {
+        const flatMd = "- Parent\n- Child";
+        expect(
+            replaceUniqueSelectionInMarkdown(flatMd, "- Parent\n  - Child", "TO: [D](u)")
+        ).toEqual({
+            updatedMarkdown: flatMd,
+            replaced: false,
+        });
+    });
+});
+
+describe("getNoteDisplayName", () => {
+    it("returns non-empty note names and falls back to Untitled Note for blank or null values", () => {
+        expect(getNoteDisplayName("My Note")).toBe("My Note");
+        expect(getNoteDisplayName("")).toBe("Untitled Note");
+        expect(getNoteDisplayName("   ")).toBe("Untitled Note");
+        expect(getNoteDisplayName(null)).toBe("Untitled Note");
     });
 });
