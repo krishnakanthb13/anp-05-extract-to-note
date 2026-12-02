@@ -1,7 +1,10 @@
-import { handleExtractToNote } from "./lib/extractToNote.js";
+import { handleExtractToNote, handleExtractToNoteUnderHeader } from "./lib/extractToNote.js";
 
 const plugin = {
-    replaceText: handleExtractToNote,
+    replaceText: {
+        Note: handleExtractToNote,
+        Header: handleExtractToNoteUnderHeader,
+    },
 };
 
 export default plugin;
