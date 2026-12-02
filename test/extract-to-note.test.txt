@@ -4,24 +4,25 @@ Date: 2026-12-02
 Summary
 -------
 Total test suites   : 5 passed (5 total)
-Total tests         : 69
-Passed              : 69
+Total tests         : 95
+Passed              : 95
 Failed              : 0
 Skipped             : 0
 Confidence Score    : 10/10
 Regression Coverage : Yes
-Execution Time      : 3.161 s
 
 Suite Breakdown
 ---------------
 1. test/constants.test.js       : 4 passed (Happy Path)
-2. test/formatting.test.js      : 26 passed (Happy Path, Edge Cases, Error Handling, Regression)
+2. test/formatting.test.js      : 42 passed (Happy Path, Edge Cases, Error Handling, Regression)
 3. test/amplenoteApi.test.js    : 17 passed (Happy Path, Edge Cases, Error Handling)
-4. test/extractToNote.test.js   : 17 passed (Happy Path, Edge Cases, Error Handling, Regression)
+4. test/extractToNote.test.js   : 27 passed (Happy Path, Edge Cases, Error Handling, Regression, Audit)
 5. test/extract-to-note.test.js : 5 passed (Happy Path, Edge Cases, Error Handling)
 
 Notes
 -----
 - Raw execution log saved to: anp-05-extract-to-note/test/extract-to-note.test.log
 - Verified both "Note" (top of note) and "Header" (note picker -> Next -> header dropdown -> splice beneath heading preserving existing content) replaceText options.
-- Verified clean timestamp formatting without trailing timezone offset artifacts in both source and destination notes.
+- Verified BUG-01..04 fixes: write-result checks, task preservation, atomic same-note rewrite, no stale re-read.
+- Verified EDGE-01..06: heading parser (ATX/indented/setext), markdown escaping, whitespace selection, CRLF/CR, level-key parity, fence-aware fallback.
+- Verified IMP-04 idempotency: duplicate body skipped, but a different selection from the same source note is still allowed.

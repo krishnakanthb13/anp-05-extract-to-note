@@ -4,6 +4,12 @@ var AMPLENOTE_NOTE_URL_BASE = "https://www.amplenote.com/notes/";
 var HORIZONTAL_RULE = "---";
 var DATE_FORMAT_LOCALE = "en-US";
 var UNTITLED_NOTE_NAME = "Untitled Note";
+var MAX_NOTE_CONTENT_LENGTH = 1e5;
+var MAX_NOTE_MARKDOWN_LENGTH = 2e5;
+var NOTE_WRITE_OPTIONS = {
+  includeCompletedTasks: true,
+  includeHiddenTasks: true
+};
 var DATE_FORMAT_OPTIONS = {
   weekday: "short",
   year: "numeric",
@@ -43,18 +49,21 @@ var HEADER_SELECT_INPUT_LABEL = "Select the header to insert under";
 function getNoteDisplayName(name) {
   return typeof name === "string" && name.trim() ? name : UNTITLED_NOTE_NAME;
 }
+function escapeMarkdownLinkText(text) {
+  return text.replace(/\\/g, "\\\\").replace(/[[\]]/g, (match) => `\\${match}`).replace(/[\r\n]+/g, " ").trim();
+}
 function buildNoteLink(note) {
   if (!note?.uuid || typeof note.uuid !== "string") {
     throw new Error("Cannot build note link: missing or invalid note uuid.");
   }
-  const noteTitle = getNoteDisplayName(note.name);
+  const noteTitle = escapeMarkdownLinkText(getNoteDisplayName(note.name));
   return `[${noteTitle}](${AMPLENOTE_NOTE_URL_BASE}${note.uuid})`;
 }
 function formatExtractionDate(date) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
     throw new Error("Cannot format extraction date: expected a valid Date instance.");
   }
-  return date.toLocaleString(DATE_FORMAT_LOCALE, DATE_FORMAT_OPTIONS).replace(/,\s\w{3}$/, "");
+  return date.toLocaleString(DATE_FORMAT_LOCALE, DATE_FORMAT_OPTIONS);
 }
 function buildExtractedContent(srcNoteLink, textWithFormatting, date) {
   if (typeof srcNoteLink !== "string" || !srcNoteLink) {
@@ -73,6 +82,20 @@ ${textWithFormatting}
 ${HORIZONTAL_RULE}
 
 `;
+}
+function prependExtractedContent(markdown, extractedBlock) {
+  if (typeof markdown !== "string") {
+    throw new Error("Cannot prepend extracted content: note content must be a string.");
+  }
+  if (typeof extractedBlock !== "string") {
+    throw new Error("Cannot prepend extracted content: block must be a string.");
+  }
+  const lineEnding = detectLineEnding(markdown);
+  const normalizedBlock = extractedBlock.replace(/\r\n|\r|\n/g, lineEnding).trim();
+  if (!normalizedBlock) {
+    return markdown;
+  }
+  return `${normalizedBlock}${lineEnding}${lineEnding}${markdown}`;
 }
 function buildReplacementText(destNoteLink, formattedDate) {
   if (typeof destNoteLink !== "string" || !destNoteLink) {
@@ -102,15 +125,15 @@ function buildHeaderSelectOptions(headingEntries) {
   if (!Array.isArray(headingEntries)) {
     return [];
   }
+  const resolveLevel = (heading) => Math.max(1, Math.min(6, heading.level || 1));
   const counts = /* @__PURE__ */ new Map();
   for (const { section } of headingEntries) {
-    const level = section.heading.level || 1;
-    const key = `${level}:${section.heading.text}`;
+    const key = `${resolveLevel(section.heading)}:${section.heading.text}`;
     counts.set(key, (counts.get(key) || 0) + 1);
   }
   const seen = /* @__PURE__ */ new Map();
   return headingEntries.map(({ section, ordinal }) => {
-    const level = Math.max(1, Math.min(6, section.heading.level || 1));
+    const level = resolveLevel(section.heading);
     const text = section.heading.text;
     const key = `${level}:${text}`;
     const occurrence = (seen.get(key) || 0) + 1;
@@ -126,33 +149,72 @@ function buildHeaderSelectOptions(headingEntries) {
 function normalizeHeadingLineText(rawText) {
   return rawText.replace(/<!--[\s\S]*?-->/g, "").replace(/\s+#+\s*$/, "").trim();
 }
-function collectMarkdownHeadings(lines) {
-  const headings = [];
+var SETEXT_UNDERLINE_PATTERN = /^\s{0,3}=+\s*$/;
+var ATX_HEADING_PATTERN = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
+var LINE_BREAK_PATTERN = /\r\n|\r|\n/;
+function detectLineEnding(markdown) {
+  if (markdown.includes("\r\n")) {
+    return "\r\n";
+  }
+  if (markdown.includes("\r")) {
+    return "\r";
+  }
+  return "\n";
+}
+function splitMarkdownLines(markdown) {
+  return markdown.split(LINE_BREAK_PATTERN);
+}
+function buildCodeFenceMask(lines) {
+  const mask = new Array(lines.length).fill(false);
   let fence = null;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    const fenceMatch = lines[i].match(/^\s*(`{3,}|~{3,})/);
     if (fenceMatch) {
       const marker = fenceMatch[1];
+      mask[i] = true;
       if (!fence) {
         fence = { char: marker[0], length: marker.length };
         continue;
       }
       if (marker[0] === fence.char && marker.length >= fence.length) {
         fence = null;
-        continue;
       }
-    }
-    if (fence) {
       continue;
     }
-    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
+    mask[i] = fence !== null;
+  }
+  return mask;
+}
+function collectMarkdownHeadings(lines) {
+  const headings = [];
+  const fenceMask = buildCodeFenceMask(lines);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (fenceMask[i]) {
+      continue;
+    }
+    const headingMatch = line.match(ATX_HEADING_PATTERN);
     if (headingMatch) {
       headings.push({
         lineIndex: i,
         level: headingMatch[1].length,
         text: normalizeHeadingLineText(headingMatch[2])
       });
+      continue;
+    }
+    if (SETEXT_UNDERLINE_PATTERN.test(line) && i > 0) {
+      const textLine = lines[i - 1];
+      const isBlank = textLine.trim() === "";
+      const looksLikeAtx = ATX_HEADING_PATTERN.test(textLine);
+      const isUnderline = SETEXT_UNDERLINE_PATTERN.test(textLine);
+      if (!isBlank && !looksLikeAtx && !isUnderline) {
+        headings.push({
+          // Splice after the underline line so the heading stays intact.
+          lineIndex: i,
+          level: 1,
+          text: normalizeHeadingLineText(textLine)
+        });
+      }
     }
   }
   return headings;
@@ -185,6 +247,26 @@ function findHeadingLineIndex(lines, targetHeading, headingOrdinal) {
   }
   throw new Error(`Could not locate header "${targetText}" in destination note.`);
 }
+function extractProvenanceLine(formattedBlock) {
+  if (typeof formattedBlock !== "string") {
+    return "";
+  }
+  const match = formattedBlock.match(/^>\s*Below Data was Extracted.*$/m);
+  return match ? match[0].trim() : "";
+}
+function containsProvenanceLine(markdown, provenanceLine, bodyText) {
+  if (typeof markdown !== "string" || typeof provenanceLine !== "string" || !provenanceLine) {
+    return false;
+  }
+  const signature = provenanceLine.split(/\s+on\s+-\s+\*/)[0].trim() || provenanceLine;
+  if (!markdown.includes(signature)) {
+    return false;
+  }
+  if (typeof bodyText === "string" && bodyText.trim()) {
+    return markdown.includes(bodyText.trim());
+  }
+  return true;
+}
 function insertContentUnderHeader(markdown, targetHeading, headingOrdinal, contentToInsert) {
   if (typeof markdown !== "string") {
     throw new Error("Cannot insert under header: destination note content must be a string.");
@@ -198,10 +280,10 @@ function insertContentUnderHeader(markdown, targetHeading, headingOrdinal, conte
   if (typeof contentToInsert !== "string") {
     throw new Error("Cannot insert under header: content to insert must be a string.");
   }
-  const lineEnding = markdown.includes("\r\n") ? "\r\n" : "\n";
-  const lines = markdown.split(/\r?\n/);
+  const lineEnding = detectLineEnding(markdown);
+  const lines = splitMarkdownLines(markdown);
   const headingLineIndex = findHeadingLineIndex(lines, targetHeading, headingOrdinal);
-  const normalizedBlock = contentToInsert.trim().replace(/\r?\n/g, lineEnding);
+  const normalizedBlock = contentToInsert.trim().replace(/\r\n|\r|\n/g, lineEnding);
   const before = lines.slice(0, headingLineIndex + 1);
   const after = lines.slice(headingLineIndex + 1);
   const updatedLines = [...before, "", normalizedBlock];
@@ -226,9 +308,11 @@ function replaceUniqueSelectionInMarkdown(markdown, selectedText, replacementTex
   if (typeof markdown !== "string" || typeof selectedText !== "string" || typeof replacementText !== "string") {
     return { updatedMarkdown: markdown, replaced: false };
   }
-  const lineEnding = markdown.includes("\r\n") ? "\r\n" : "\n";
-  const normalizedMarkdown = markdown.replace(/\r\n/g, "\n");
-  const candidates = [selectedText.replace(/\r\n/g, "\n")];
+  const lineEnding = detectLineEnding(markdown);
+  const normalizedMarkdown = markdown.replace(/\r\n|\r/g, "\n");
+  const rawHaystackLines = normalizedMarkdown.split("\n");
+  const fenceMask = buildCodeFenceMask(rawHaystackLines);
+  const candidates = [selectedText.replace(/\r\n|\r/g, "\n")];
   const trimmedCandidate = candidates[0].trim();
   if (trimmedCandidate && trimmedCandidate !== candidates[0]) {
     candidates.push(trimmedCandidate);
@@ -239,13 +323,24 @@ function replaceUniqueSelectionInMarkdown(markdown, selectedText, replacementTex
     }
     const firstIdx = normalizedMarkdown.indexOf(candidate);
     if (firstIdx !== -1 && firstIdx === normalizedMarkdown.lastIndexOf(candidate)) {
-      const before = normalizedMarkdown.slice(0, firstIdx);
-      const after = normalizedMarkdown.slice(firstIdx + candidate.length);
-      const replacedMarkdown = `${before}${replacementText}${after}`;
-      return {
-        updatedMarkdown: lineEnding === "\r\n" ? replacedMarkdown.replace(/\n/g, "\r\n") : replacedMarkdown,
-        replaced: true
-      };
+      const startLine = normalizedMarkdown.slice(0, firstIdx).split("\n").length - 1;
+      const endLine = normalizedMarkdown.slice(0, firstIdx + candidate.length).split("\n").length - 1;
+      let spansFence = false;
+      for (let line = startLine; line <= endLine; line++) {
+        if (fenceMask[line]) {
+          spansFence = true;
+          break;
+        }
+      }
+      if (!spansFence) {
+        const before = normalizedMarkdown.slice(0, firstIdx);
+        const after = normalizedMarkdown.slice(firstIdx + candidate.length);
+        const replacedMarkdown = `${before}${replacementText}${after}`;
+        return {
+          updatedMarkdown: replacedMarkdown.replace(/\n/g, lineEnding),
+          replaced: true
+        };
+      }
     }
   }
   const rawNeedleLines = trimmedCandidate ? trimmedCandidate.split("\n") : [];
@@ -256,9 +351,19 @@ function replaceUniqueSelectionInMarkdown(markdown, selectedText, replacementTex
   const needleLines = rawNeedleLines.map(
     (line) => normalizeRelativeBulletLine(line, needleBaseIndent)
   );
-  const haystackLines = normalizedMarkdown.split("\n");
+  const haystackLines = rawHaystackLines;
   const matchStartIndices = [];
   for (let i = 0; i <= haystackLines.length - needleLines.length; i++) {
+    let coversFence = false;
+    for (let j = 0; j < needleLines.length; j++) {
+      if (fenceMask[i + j]) {
+        coversFence = true;
+        break;
+      }
+    }
+    if (coversFence) {
+      continue;
+    }
     const haystackBaseIndent = getLeadingIndentLength(haystackLines[i]);
     let allMatch = true;
     for (let j = 0; j < needleLines.length; j++) {
@@ -306,7 +411,7 @@ function validateNoteUuid(noteUuid, actionName) {
 function getSelectionText(app, fallbackText = "") {
   const selectionContent = app?.context?.selectionContent;
   if (selectionContent !== null && selectionContent !== void 0) {
-    const formatted = selectionContent.toLocaleString();
+    const formatted = String(selectionContent);
     if (formatted) {
       return formatted;
     }
@@ -427,7 +532,7 @@ async function alertUser(app, message) {
 // anp-05-extract-to-note/lib/extractToNote.js
 async function prepareExtractionContext(app, fallbackText) {
   const selectedText = getSelectionText(app, fallbackText);
-  if (!selectedText) {
+  if (!selectedText || !selectedText.trim()) {
     return null;
   }
   const sourceNote = await findCurrentNote(app);
@@ -450,7 +555,7 @@ async function applySourceReplacement(app, sourceNoteUuid, selectedText, replace
   try {
     const replaced = await replaceSelection(app, replacementText);
     if (replaced !== false) {
-      return null;
+      return { handled: true, replacementText: null };
     }
   } catch (error) {
     console.warn(
@@ -467,8 +572,19 @@ async function applySourceReplacement(app, sourceNoteUuid, selectedText, replace
         replacementText
       );
       if (replaced) {
-        await replaceNoteContent(app, sourceNoteUuid, updatedMarkdown);
-        return null;
+        const wrote = await replaceNoteContent(
+          app,
+          sourceNoteUuid,
+          updatedMarkdown,
+          NOTE_WRITE_OPTIONS
+        );
+        if (wrote === false) {
+          console.warn(
+            "Note-content replacement fallback was rejected by the API (not written)."
+          );
+        } else {
+          return { handled: true, replacementText: null };
+        }
       }
     }
   } catch (fallbackError) {
@@ -477,7 +593,14 @@ async function applySourceReplacement(app, sourceNoteUuid, selectedText, replace
       fallbackError
     );
   }
-  return replacementText;
+  return { handled: false, replacementText };
+}
+function assertWithinContentLimit(content, label, limit = MAX_NOTE_CONTENT_LENGTH) {
+  if (typeof content === "string" && content.length > limit) {
+    throw new Error(
+      `${label} is ${content.length} characters, exceeding Amplenote's ${limit}-character write limit. Select less text.`
+    );
+  }
 }
 async function handleExtractToNote(app, text) {
   try {
@@ -494,16 +617,61 @@ async function handleExtractToNote(app, text) {
       destinationNote,
       context.selectedText
     );
+    assertWithinContentLimit(extractedContent, "Extracted content");
+    const destinationMarkdown = await getNoteContent(app, destinationNote.uuid);
+    if (typeof destinationMarkdown === "string" && containsProvenanceLine(
+      destinationMarkdown,
+      extractProvenanceLine(extractedContent),
+      context.selectedText
+    )) {
+      await alertUser(app, "This selection was already extracted to that note.");
+      return null;
+    }
+    const isSameNote = destinationNote.uuid === context.sourceNote.uuid;
+    if (isSameNote) {
+      if (typeof destinationMarkdown !== "string") {
+        await alertUser(app, "Unable to read the note content.");
+        return null;
+      }
+      const { updatedMarkdown: selectionReplaced, replaced } = replaceUniqueSelectionInMarkdown(
+        destinationMarkdown,
+        context.selectedText,
+        replacementText
+      );
+      if (!replaced) {
+        await alertUser(
+          app,
+          "Could not uniquely locate your selection in this note, so nothing was changed."
+        );
+        return null;
+      }
+      const finalMarkdown = prependExtractedContent(selectionReplaced, extractedContent);
+      assertWithinContentLimit(finalMarkdown, "Updated note content", MAX_NOTE_MARKDOWN_LENGTH);
+      const wrote = await replaceNoteContent(
+        app,
+        destinationNote.uuid,
+        finalMarkdown,
+        NOTE_WRITE_OPTIONS
+      );
+      if (wrote === false) {
+        await alertUser(
+          app,
+          "The note could not be updated, so your selection was left unchanged."
+        );
+      }
+      return null;
+    }
     await insertNoteContent(app, destinationNote.uuid, extractedContent);
-    return await applySourceReplacement(
+    const sourceResult = await applySourceReplacement(
       app,
       context.sourceNote.uuid,
       context.selectedText,
       replacementText
     );
+    return sourceResult.replacementText;
   } catch (error) {
     console.error("Extract to Note failed:", error);
-    await alertUser(app, `Failed to extract selection: ${error.message}`);
+    await alertUser(app, "Failed to extract selection. Please try again.");
   }
   return null;
 }
@@ -546,41 +714,85 @@ async function handleExtractToNoteUnderHeader(app, text) {
       destinationNote,
       context.selectedText
     );
-    const initialDestinationMarkdown = await getNoteContent(app, destinationNote.uuid);
-    if (typeof initialDestinationMarkdown !== "string") {
+    assertWithinContentLimit(extractedContent, "Extracted content");
+    const destinationMarkdown = await getNoteContent(app, destinationNote.uuid);
+    if (typeof destinationMarkdown !== "string") {
       await alertUser(app, "Unable to read the destination note content.");
       return null;
     }
+    if (containsProvenanceLine(
+      destinationMarkdown,
+      extractProvenanceLine(extractedContent),
+      context.selectedText
+    )) {
+      await alertUser(app, "This selection was already extracted to that note.");
+      return null;
+    }
     const isSameNote = destinationNote.uuid === context.sourceNote.uuid;
-    let sameNoteFallback = null;
     if (isSameNote) {
-      sameNoteFallback = await applySourceReplacement(
-        app,
-        context.sourceNote.uuid,
+      const { updatedMarkdown: selectionReplaced, replaced } = replaceUniqueSelectionInMarkdown(
+        destinationMarkdown,
         context.selectedText,
         replacementText
       );
+      if (!replaced) {
+        await alertUser(
+          app,
+          "Could not uniquely locate your selection in this note, so nothing was changed."
+        );
+        return null;
+      }
+      const finalMarkdown = insertContentUnderHeader(
+        selectionReplaced,
+        selectedEntry.section.heading,
+        selectedEntry.ordinal,
+        extractedContent
+      );
+      assertWithinContentLimit(finalMarkdown, "Updated note content", MAX_NOTE_MARKDOWN_LENGTH);
+      const wrote2 = await replaceNoteContent(
+        app,
+        destinationNote.uuid,
+        finalMarkdown,
+        NOTE_WRITE_OPTIONS
+      );
+      if (wrote2 === false) {
+        await alertUser(
+          app,
+          "The note could not be updated, so your selection was left unchanged."
+        );
+      }
+      return null;
     }
-    const destinationMarkdown = isSameNote ? await getNoteContent(app, destinationNote.uuid) ?? initialDestinationMarkdown : initialDestinationMarkdown;
     const updatedMarkdown = insertContentUnderHeader(
       destinationMarkdown,
       selectedEntry.section.heading,
       selectedEntry.ordinal,
       extractedContent
     );
-    await replaceNoteContent(app, destinationNote.uuid, updatedMarkdown);
-    if (isSameNote) {
-      return sameNoteFallback;
+    assertWithinContentLimit(updatedMarkdown, "Updated note content", MAX_NOTE_MARKDOWN_LENGTH);
+    const wrote = await replaceNoteContent(
+      app,
+      destinationNote.uuid,
+      updatedMarkdown,
+      NOTE_WRITE_OPTIONS
+    );
+    if (wrote === false) {
+      await alertUser(
+        app,
+        "The destination note could not be updated, so your selection was left unchanged."
+      );
+      return null;
     }
-    return await applySourceReplacement(
+    const sourceResult = await applySourceReplacement(
       app,
       context.sourceNote.uuid,
       context.selectedText,
       replacementText
     );
+    return sourceResult.replacementText;
   } catch (error) {
     console.error("Extract to Note Under Headers failed:", error);
-    await alertUser(app, `Failed to extract selection: ${error.message}`);
+    await alertUser(app, "Failed to extract selection. Please try again.");
   }
   return null;
 }
