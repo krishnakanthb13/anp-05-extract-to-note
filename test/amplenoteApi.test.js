@@ -3,18 +3,29 @@ import {
     getSelectionText,
     findCurrentNote,
     promptDestinationNote,
+    promptHeaderSelection,
+    getNoteSections,
+    getNoteContent,
     insertNoteContent,
+    replaceNoteContent,
     replaceSelection,
     alertUser,
 } from "../lib/amplenoteApi.js";
-import { DESTINATION_PROMPT_TITLE, DESTINATION_PROMPT_OPTIONS } from "../lib/constants.js";
+import {
+    DESTINATION_PROMPT_TITLE,
+    DESTINATION_PROMPT_OPTIONS,
+    HEADER_SELECT_INPUT_LABEL,
+} from "../lib/constants.js";
 
 const createMockApp = (overrides = {}) => {
     const contextOverrides = overrides.context ?? {};
     return {
         findNote: jest.fn().mockResolvedValue({ name: "Source Note", uuid: "src-uuid" }),
         prompt: jest.fn().mockResolvedValue({ name: "Dest Note", uuid: "dest-uuid" }),
+        getNoteSections: jest.fn().mockResolvedValue([{ heading: { text: "H1", level: 1 }, index: 0 }]),
+        getNoteContent: jest.fn().mockResolvedValue("# H1\nBody"),
         insertNoteContent: jest.fn().mockResolvedValue(undefined),
+        replaceNoteContent: jest.fn().mockResolvedValue(true),
         alert: jest.fn().mockResolvedValue(undefined),
         ...overrides,
         context: {
@@ -51,39 +62,91 @@ describe("amplenoteApi — Happy Path", () => {
         expect(result).toEqual({ name: "Dest Note", uuid: "dest-uuid" });
     });
 
-    it("insertNoteContent delegates to app.insertNoteContent", async () => {
+    it("promptHeaderSelection invokes app.prompt with header select options", async () => {
+        const app = createMockApp({ prompt: jest.fn().mockResolvedValue("1") });
+        const options = [
+            { label: "# First", value: "0" },
+            { label: "## Second", value: "1" },
+        ];
+        const result = await promptHeaderSelection(app, "Dest Note", options);
+
+        expect(app.prompt).toHaveBeenCalledWith('Select a header in "Dest Note"', {
+            inputs: [
+                {
+                    label: HEADER_SELECT_INPUT_LABEL,
+                    type: "select",
+                    options,
+                },
+            ],
+        });
+        expect(result).toBe("1");
+    });
+
+    it("getNoteSections and getNoteContent delegate to app methods", async () => {
+        const app = createMockApp();
+        const sections = await getNoteSections(app, "dest-uuid");
+        const content = await getNoteContent(app, "dest-uuid");
+
+        expect(app.getNoteSections).toHaveBeenCalledWith({ uuid: "dest-uuid" });
+        expect(sections).toEqual([{ heading: { text: "H1", level: 1 }, index: 0 }]);
+        expect(app.getNoteContent).toHaveBeenCalledWith({ uuid: "dest-uuid" });
+        expect(content).toBe("# H1\nBody");
+    });
+
+    it("insertNoteContent and replaceNoteContent delegate to app methods", async () => {
         const app = createMockApp();
         await insertNoteContent(app, "dest-uuid", "body");
+        await replaceNoteContent(app, "dest-uuid", "updated");
+        await replaceNoteContent(app, "dest-uuid", "section body", { section: { index: 0 } });
 
         expect(app.insertNoteContent).toHaveBeenCalledWith({ uuid: "dest-uuid" }, "body");
+        expect(app.replaceNoteContent).toHaveBeenNthCalledWith(1, { uuid: "dest-uuid" }, "updated");
+        expect(app.replaceNoteContent).toHaveBeenNthCalledWith(
+            2,
+            { uuid: "dest-uuid" },
+            "section body",
+            { section: { index: 0 } }
+        );
     });
 
-    it("replaceSelection delegates to app.context.replaceSelection", async () => {
+    it("replaceSelection and alertUser delegate to app methods", async () => {
         const app = createMockApp();
         await replaceSelection(app, "replacement");
-
-        expect(app.context.replaceSelection).toHaveBeenCalledWith("replacement");
-    });
-
-    it("alertUser calls app.alert when defined", async () => {
-        const app = createMockApp();
         await alertUser(app, "Hello");
 
+        expect(app.context.replaceSelection).toHaveBeenCalledWith("replacement");
         expect(app.alert).toHaveBeenCalledWith("Hello");
     });
 });
 
 describe("amplenoteApi — Edge Cases", () => {
-    it("getSelectionText returns empty string when app, context, or selectionContent is missing", () => {
+    it("getSelectionText falls back to fallbackText or empty string when selectionContent is missing", () => {
         expect(getSelectionText(null)).toBe("");
         expect(getSelectionText({})).toBe("");
         expect(getSelectionText({ context: { selectionContent: null } })).toBe("");
-        expect(getSelectionText({ context: { selectionContent: "" } })).toBe("");
+        expect(getSelectionText({ context: { selectionContent: "" } }, "fallback")).toBe("fallback");
     });
 
-    it("promptDestinationNote returns null when user cancels prompt", async () => {
-        const app = createMockApp({ prompt: jest.fn().mockResolvedValue(null) });
-        expect(await promptDestinationNote(app)).toBeNull();
+    it("promptDestinationNote and promptHeaderSelection normalize array and null responses", async () => {
+        const arrayApp = createMockApp({
+            prompt: jest.fn().mockResolvedValue([{ name: "Dest", uuid: "d1" }, "next"]),
+        });
+        expect(await promptDestinationNote(arrayApp)).toEqual({ name: "Dest", uuid: "d1" });
+
+        const cancelApp = createMockApp({ prompt: jest.fn().mockResolvedValue(null) });
+        expect(await promptDestinationNote(cancelApp)).toBeNull();
+        expect(
+            await promptHeaderSelection(cancelApp, null, [{ label: "# H", value: "0" }])
+        ).toBeNull();
+        expect(cancelApp.prompt).toHaveBeenLastCalledWith(
+            'Select a header in "Untitled Note"',
+            expect.any(Object)
+        );
+    });
+
+    it("getNoteSections returns [] when app.getNoteSections returns non-array", async () => {
+        const app = createMockApp({ getNoteSections: jest.fn().mockResolvedValue(null) });
+        expect(await getNoteSections(app, "dest-uuid")).toEqual([]);
     });
 
     it("alertUser exits safely when app.alert is unavailable", async () => {
@@ -103,42 +166,64 @@ describe("amplenoteApi — Error Handling", () => {
         consoleErrorSpy.mockRestore();
     });
 
-    it("findCurrentNote throws when noteUUID is missing or invalid", async () => {
-        const app = createMockApp({ context: { noteUUID: "" } });
-        await expect(findCurrentNote(app)).rejects.toThrow("missing or invalid noteUUID");
-        expect(app.findNote).not.toHaveBeenCalled();
-    });
+    it("findCurrentNote validates noteUUID and logs API errors", async () => {
+        const badApp = createMockApp({ context: { noteUUID: "" } });
+        await expect(findCurrentNote(badApp)).rejects.toThrow("missing or invalid noteUUID");
 
-    it("findCurrentNote logs and rethrows API errors", async () => {
-        const app = createMockApp({
+        const failingApp = createMockApp({
             findNote: jest.fn().mockRejectedValue(new Error("DB error")),
         });
-        await expect(findCurrentNote(app)).rejects.toThrow("DB error");
+        await expect(findCurrentNote(failingApp)).rejects.toThrow("DB error");
         expect(consoleErrorSpy).toHaveBeenCalled();
     });
 
-    it("promptDestinationNote logs and rethrows API errors", async () => {
-        const app = createMockApp({
+    it("promptDestinationNote and promptHeaderSelection validate and log API errors", async () => {
+        const failingApp = createMockApp({
             prompt: jest.fn().mockRejectedValue(new Error("Prompt error")),
         });
-        await expect(promptDestinationNote(app)).rejects.toThrow("Prompt error");
+        await expect(promptDestinationNote(failingApp)).rejects.toThrow("Prompt error");
+        await expect(promptHeaderSelection(failingApp, "Note", [])).rejects.toThrow(
+            "no header options provided"
+        );
+        await expect(
+            promptHeaderSelection(failingApp, "Note", [{ label: "# H", value: "0" }])
+        ).rejects.toThrow("Prompt error");
         expect(consoleErrorSpy).toHaveBeenCalled();
     });
 
-    it("insertNoteContent validates arguments and logs API errors", async () => {
-        const app = createMockApp();
-        await expect(insertNoteContent(app, "", "content")).rejects.toThrow(
+    it("getNoteSections and getNoteContent validate UUID and log API errors", async () => {
+        const failingApp = createMockApp({
+            getNoteSections: jest.fn().mockRejectedValue(new Error("Sections error")),
+            getNoteContent: jest.fn().mockRejectedValue(new Error("Content error")),
+        });
+        await expect(getNoteSections(failingApp, "")).rejects.toThrow("missing or invalid note UUID");
+        await expect(getNoteContent(failingApp, null)).rejects.toThrow("missing or invalid note UUID");
+        await expect(getNoteSections(failingApp, "u1")).rejects.toThrow("Sections error");
+        await expect(getNoteContent(failingApp, "u1")).rejects.toThrow("Content error");
+        expect(consoleErrorSpy).toHaveBeenCalled();
+    });
+
+    it("insertNoteContent and replaceNoteContent validate arguments and log API errors", async () => {
+        const failingApp = createMockApp({
+            insertNoteContent: jest.fn().mockRejectedValue(new Error("Insert failed")),
+            replaceNoteContent: jest.fn().mockRejectedValue(new Error("Replace note failed")),
+        });
+        await expect(insertNoteContent(failingApp, "", "x")).rejects.toThrow(
             "missing or invalid destination note UUID"
         );
-        await expect(insertNoteContent(app, "dest-uuid", null)).rejects.toThrow(
+        await expect(insertNoteContent(failingApp, "d1", null)).rejects.toThrow(
+            "content must be a string"
+        );
+        await expect(replaceNoteContent(failingApp, "", "x")).rejects.toThrow(
+            "missing or invalid note UUID"
+        );
+        await expect(replaceNoteContent(failingApp, "d1", 123)).rejects.toThrow(
             "content must be a string"
         );
 
-        const failingApp = createMockApp({
-            insertNoteContent: jest.fn().mockRejectedValue(new Error("Write failed")),
-        });
-        await expect(insertNoteContent(failingApp, "dest-uuid", "content")).rejects.toThrow(
-            "Write failed"
+        await expect(insertNoteContent(failingApp, "d1", "x")).rejects.toThrow("Insert failed");
+        await expect(replaceNoteContent(failingApp, "d1", "x")).rejects.toThrow(
+            "Replace note failed"
         );
         expect(consoleErrorSpy).toHaveBeenCalled();
     });

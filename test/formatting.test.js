@@ -4,6 +4,9 @@ import {
     formatExtractionDate,
     buildExtractedContent,
     buildReplacementText,
+    extractHeadingSections,
+    buildHeaderSelectOptions,
+    insertContentUnderHeader,
 } from "../lib/formatting.js";
 
 describe("buildNoteLink — Happy Path", () => {
@@ -14,12 +17,15 @@ describe("buildNoteLink — Happy Path", () => {
 });
 
 describe("buildNoteLink — Edge Cases", () => {
-    it("falls back to empty title when note name is missing or non-string", () => {
+    it("falls back to Untitled Note when note name is missing, blank, or non-string", () => {
         expect(buildNoteLink({ uuid: "abc-123" })).toBe(
-            "[](https://www.amplenote.com/notes/abc-123)"
+            "[Untitled Note](https://www.amplenote.com/notes/abc-123)"
+        );
+        expect(buildNoteLink({ name: "   ", uuid: "abc-123" })).toBe(
+            "[Untitled Note](https://www.amplenote.com/notes/abc-123)"
         );
         expect(buildNoteLink({ name: null, uuid: "abc-123" })).toBe(
-            "[](https://www.amplenote.com/notes/abc-123)"
+            "[Untitled Note](https://www.amplenote.com/notes/abc-123)"
         );
     });
 });
@@ -39,15 +45,14 @@ describe("buildNoteLink — Error Handling", () => {
 });
 
 describe("formatExtractionDate — Happy Path & Regression", () => {
-    it("formats a valid Date using en-US locale options", () => {
+    it("formats a valid Date cleanly without trailing timezone offset artifacts", () => {
         const date = new Date("2026-12-02T12:30:45.000Z");
         const formatted = formatExtractionDate(date);
-        expect(typeof formatted).toBe("string");
-        expect(formatted.length).toBeGreaterThan(0);
-        expect(formatted).toMatch(/2026/);
+        expect(formatted).toMatch(/^[A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, 2026, \d{2}:\d{2}:\d{2}$/);
+        expect(formatted).not.toMatch(/GMT|UTC/);
     });
 
-    it("strips comma-prefixed trailing 3-letter timezone abbreviation from toLocaleString output", () => {
+    it("strips comma-prefixed trailing 3-letter timezone abbreviation if present", () => {
         const date = new Date("2026-12-02T12:30:45.000Z");
         const spy = jest
             .spyOn(date, "toLocaleString")
@@ -69,14 +74,15 @@ describe("formatExtractionDate — Error Handling", () => {
 });
 
 describe("buildExtractedContent — Happy Path", () => {
-    it("wraps extracted text with horizontal rules and attribution blockquote", () => {
+    it("wraps extracted text with horizontal rules and formatted timestamp attribution", () => {
         const date = new Date("2026-12-02T12:30:45.000Z");
+        const expectedDateStr = formatExtractionDate(date);
         const srcLink = "[Source](https://www.amplenote.com/notes/src-1)";
         const output = buildExtractedContent(srcLink, "Important **selection**", date);
 
         expect(output).toBe(`
 ---
-> Below Data was Extracted here From: ${srcLink} on - *${date}*.
+> Below Data was Extracted here From: ${srcLink} on - *${expectedDateStr}*.
 
 Important **selection**
 
@@ -84,15 +90,20 @@ Important **selection**
 
 `);
     });
+
+    it("accepts a pre-formatted timestamp string", () => {
+        const srcLink = "[Source](https://www.amplenote.com/notes/src-1)";
+        const output = buildExtractedContent(srcLink, "Text", "Wed, Dec 2, 2026, 12:30:45");
+        expect(output).toContain("on - *Wed, Dec 2, 2026, 12:30:45*.");
+    });
 });
 
 describe("buildExtractedContent — Edge Cases", () => {
     it("accepts an empty string for extracted text", () => {
-        const date = new Date("2026-12-02T12:30:45.000Z");
         const srcLink = "[Source](https://www.amplenote.com/notes/src-1)";
-        const output = buildExtractedContent(srcLink, "", date);
+        const output = buildExtractedContent(srcLink, "", "Wed, Dec 2, 2026, 12:30:45");
 
-        expect(output).toContain(`From: ${srcLink} on - *${date}*.`);
+        expect(output).toContain(`From: ${srcLink} on - *Wed, Dec 2, 2026, 12:30:45*.`);
         expect(output).toContain("---");
     });
 });
@@ -127,5 +138,184 @@ describe("buildReplacementText — Error Handling", () => {
             "missing destination note link"
         );
         expect(() => buildReplacementText("[D](u)", "")).toThrow("missing formatted date");
+    });
+});
+
+describe("extractHeadingSections & buildHeaderSelectOptions", () => {
+    it("filters out null-heading sections and assigns 0-based heading ordinals", () => {
+        const sections = [
+            { heading: null, index: 0 },
+            { heading: { text: "Overview", level: 1 }, index: 1 },
+            { heading: null, index: 2 },
+            { heading: { text: "Tasks", level: 2 }, index: 3 },
+        ];
+
+        expect(extractHeadingSections(sections)).toEqual([
+            { section: { heading: { text: "Overview", level: 1 }, index: 1 }, ordinal: 0 },
+            { section: { heading: { text: "Tasks", level: 2 }, index: 3 }, ordinal: 1 },
+        ]);
+        expect(extractHeadingSections(null)).toEqual([]);
+    });
+
+    it("formats dropdown labels with heading level hashes and disambiguates duplicates", () => {
+        const entries = [
+            { section: { heading: { text: "Notes", level: 2 } }, ordinal: 0 },
+            { section: { heading: { text: "Summary", level: 1 } }, ordinal: 1 },
+            { section: { heading: { text: "Notes", level: 2 } }, ordinal: 2 },
+        ];
+
+        expect(buildHeaderSelectOptions(entries)).toEqual([
+            { label: "## Notes (1)", value: "0" },
+            { label: "# Summary", value: "1" },
+            { label: "## Notes (2)", value: "2" },
+        ]);
+        expect(buildHeaderSelectOptions(null)).toEqual([]);
+    });
+});
+
+describe("insertContentUnderHeader — Happy Path", () => {
+    it("inserts extracted block immediately below the target header without altering existing content", () => {
+        const markdown = [
+            "# Intro",
+            "Intro paragraph",
+            "## Target Section",
+            "- [ ] Existing task <!-- {\"uuid\":\"t1\"} -->",
+            "Existing detail line",
+            "---",
+            "After rule inside section",
+            "## Later Section",
+            "Untouched footer",
+        ].join("\n");
+
+        const block = "\n---\n> Below Data\n\nMoved text\n\n---\n\n";
+        const updated = insertContentUnderHeader(
+            markdown,
+            { text: "Target Section", level: 2 },
+            1,
+            block
+        );
+
+        expect(updated).toBe(
+            [
+                "# Intro",
+                "Intro paragraph",
+                "## Target Section",
+                "",
+                "---\n> Below Data\n\nMoved text\n\n---",
+                "",
+                "- [ ] Existing task <!-- {\"uuid\":\"t1\"} -->",
+                "Existing detail line",
+                "---",
+                "After rule inside section",
+                "## Later Section",
+                "Untouched footer",
+            ].join("\n")
+        );
+    });
+});
+
+describe("insertContentUnderHeader — Edge Cases", () => {
+    it("does not double blank lines when a blank line already follows the header", () => {
+        const markdown = "# Notes\n\nExisting note body";
+        const updated = insertContentUnderHeader(
+            markdown,
+            { text: "Notes", level: 1 },
+            0,
+            "---\nExtracted\n---"
+        );
+
+        expect(updated).toBe("# Notes\n\n---\nExtracted\n---\n\nExisting note body");
+    });
+
+    it("handles a header at the very end of the note", () => {
+        const markdown = "# Empty Section";
+        const updated = insertContentUnderHeader(
+            markdown,
+            { text: "Empty Section", level: 1 },
+            0,
+            "---\nExtracted\n---"
+        );
+
+        expect(updated).toBe("# Empty Section\n\n---\nExtracted\n---");
+    });
+
+    it("targets the exact duplicate header by ordinal and skips headings inside code fences", () => {
+        const markdown = [
+            "```bash",
+            "## Notes",
+            "```",
+            "## Notes",
+            "First notes",
+            "## Notes <!-- {\"collapsed\": true} -->",
+            "Second notes",
+        ].join("\n");
+
+        const updated = insertContentUnderHeader(
+            markdown,
+            { text: "Notes", level: 2 },
+            1,
+            "Inserted here"
+        );
+
+        expect(updated).toBe(
+            [
+                "```bash",
+                "## Notes",
+                "```",
+                "## Notes",
+                "First notes",
+                "## Notes <!-- {\"collapsed\": true} -->",
+                "",
+                "Inserted here",
+                "",
+                "Second notes",
+            ].join("\n")
+        );
+    });
+
+    it("preserves CRLF line endings", () => {
+        const markdown = "# Header\r\nExisting line";
+        const updated = insertContentUnderHeader(
+            markdown,
+            { text: "Header", level: 1 },
+            0,
+            "Line 1\nLine 2"
+        );
+
+        expect(updated).toBe("# Header\r\n\r\nLine 1\r\nLine 2\r\n\r\nExisting line");
+    });
+
+    it("matches headings containing inline markdown formatting or links", () => {
+        const markdown = "## **Key** [Notes](https://example.com)\nExisting body";
+        const updated = insertContentUnderHeader(
+            markdown,
+            { text: "Key Notes", level: 2 },
+            0,
+            "Inserted item"
+        );
+
+        expect(updated).toBe(
+            "## **Key** [Notes](https://example.com)\n\nInserted item\n\nExisting body"
+        );
+    });
+});
+
+describe("insertContentUnderHeader — Error Handling", () => {
+    it("throws on invalid inputs or missing target header", () => {
+        expect(() => insertContentUnderHeader(null, { text: "H" }, 0, "x")).toThrow(
+            "destination note content must be a string"
+        );
+        expect(() => insertContentUnderHeader("# H", null, 0, "x")).toThrow(
+            "missing target heading metadata"
+        );
+        expect(() => insertContentUnderHeader("# H", { text: "H" }, -1, "x")).toThrow(
+            "invalid heading ordinal"
+        );
+        expect(() => insertContentUnderHeader("# H", { text: "H" }, 0, null)).toThrow(
+            "content to insert must be a string"
+        );
+        expect(() => insertContentUnderHeader("# Other", { text: "Missing", level: 1 }, 0, "x")).toThrow(
+            'Could not locate header "Missing"'
+        );
     });
 });
